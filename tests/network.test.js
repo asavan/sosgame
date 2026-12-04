@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // Импортируйте функции из вашего модуля, например:
-import { createChannel } from "../src/js/conection/channel.js";
-import { bufferedChannel } from "../src/js/conection/channel_adapters.js";
+import { delay } from "netutils";
+import { createChannel, createSplitter } from "../src/js/conection/channel.js";
+import { bufferedChannel, withIdempotency } from "../src/js/conection/channel_adapters.js";
 import {asTransport, asSerializedTransport, withSerialization} from "../src/js/lib/llm/net28.js";
+import {longSender, namedSender} from "../src/js/conection/channel_test_func.js";
 
 test("asSerializedTransport", async () => {
     const gameClient = createChannel({ ordered: true });
@@ -17,51 +19,27 @@ test("asSerializedTransport", async () => {
         ignored: undefined,
     };
 
-    // Ждём срабатывания коллбэка на сервере и делаем проверки прямо внутри него
-    const serverHandled = new Promise((resolve) => {
-        gameServer.channel("move").on("player", (payload) => {
-            assert.deepEqual(
-                payload,
-                { x: 10, y: 20 },
-                "Server should receive serialized payload without functions or undefined",
-            );
-            assert.notEqual(
-                payload,
-                originalPayload,
-                "Payload on server must be a cloned object, not the same reference",
-            );
+    // Настраиваем сервер
+    gameServer.channel("move").on("player", (payload) => {
+        assert.deepEqual(payload, { x: 10, y: 20 });
+        assert.notEqual(payload, originalPayload);
 
-            // Отправляем ответ клиенту
-            gameServer.channel("state").send({
-                confirmed: payload,
-                serverFn: () => {},
-            });
-
-            resolve();
+        gameServer.channel("state").send({
+            confirmed: payload,
+            serverFn: () => {},
         });
     });
 
-    // Ждём срабатывания коллбэка на клиенте и проверяем ответ сервера
-    const clientHandled = new Promise((resolve) => {
-        gameClient.channel("state").on("confirmed", (payload) => {
-            assert.deepEqual(
-                payload,
-                { x: 10, y: 20 },
-                "Client should receive serialized response from server",
-            );
-
-            resolve();
-        });
-    });
-
-    // Соединяем клиент и сервер одним pipe
+    // Соединяем каналы и подписываемся на однократное получение ответа на клиенте
     gameClient.pipe(asSerializedTransport(gameServer));
+    const responsePromise = gameClient.channel("state").waitOnce("confirmed");
 
-    // Запускаем обмен
+    // Отправляем запрос
     gameClient.channel("move").send({ player: originalPayload });
 
-    // Дожидаемся выполнения обоих обработчиков (включая все assert внутри них)
-    await Promise.all([serverHandled, clientHandled]);
+    // Просто ждём ответ через await!
+    const clientPayload = await responsePromise;
+    assert.deepEqual(clientPayload, { x: 10, y: 20 });
 });
 
 test("simpleNet", ()=> {
@@ -154,3 +132,141 @@ test("netSpeed", () => {
 //         console.log('Удалены:', dropped.map((c) => c.name));
 //     });
 });
+
+test("splitter with idempotency delivers only the fastest message and drops duplicates", async () => {
+    const gameClient = createChannel({ ordered: true });
+    const gameServer = createChannel({ ordered: true });
+
+    // Подписываемся на игровое событие и на служебное поле name на прикладном канале сервера
+    const receivedMessages = [];
+    let winnerName = null;
+
+    gameServer.on("move", (coords) => {
+        receivedMessages.push(coords);
+    });
+
+    gameServer.on("name", (senderName) => {
+        winnerName = senderName;
+    });
+
+    // Входной шлюз сервера с защитой от дубликатов
+    const serverGateway = withIdempotency(gameServer);
+
+    // Создаём 3 ветки с разной задержкой (50, 100 и 200 мс) через стандартный asTransport
+    const makeBranch = (name, ms) => namedSender(
+        longSender(asTransport(serverGateway), ms),
+        name,
+    );
+
+    const splitter = createSplitter({
+        fast: makeBranch("fast-50ms", 50),
+        medium: makeBranch("medium-100ms", 100),
+        slow: makeBranch("slow-200ms", 200),
+    });
+
+    // Оборачиваем клиентский сплиттер в withIdempotency (для генерации токена)
+    const reliableNetwork = withIdempotency(splitter);
+    gameClient.pipe(reliableNetwork);
+
+    // Отправляем одно сообщение — оно уйдёт во все 3 ветки с одним idempotency-токеном
+    gameClient.send({ move: { x: 42, y: 99 } });
+
+    // 1. Через 10 мс на сервере должно быть ещё пусто (самый быстрый канал — 50 мс)
+    await delay(10);
+    assert.equal(
+        receivedMessages.length,
+        0,
+        "gameServer must be empty after 10ms",
+    );
+
+    // 2. Ещё через 50 мс (итого 60 мс) самое быстрое сообщение должно дойти до gameServer
+    await delay(50);
+    assert.equal(
+        receivedMessages.length,
+        1,
+        "gameServer should already have received the fastest message after 60ms",
+    );
+    assert.deepEqual(receivedMessages[0], { x: 42, y: 99 });
+
+    // 3. Ждём ещё 200 мс, чтобы завершились таймеры на 100 и 200 мс
+    await delay(200);
+
+    // 4. Проверяем, что в gameServer не попало ни одного дубликата
+    assert.equal(
+        receivedMessages.length,
+        1,
+        "gameServer must still have exactly one message after slow channels finish",
+    );
+
+    assert.equal(winnerName, "fast-50ms");
+    console.log("Победивший канал:", winnerName);
+});
+
+
+test("splitter 2", async () => {
+    const gameClient = createChannel({ ordered: true });
+    const gameServer = createChannel({ ordered: true });
+
+    // Подписываемся на весь объект сообщения целиком
+    const receivedMessages = [];
+    gameServer.setCallback((msg) => {
+        receivedMessages.push(msg);
+    });
+
+    // Входной шлюз сервера с защитой от дубликатов
+    const serverGateway = withIdempotency(gameServer);
+
+    // Создаём 3 ветки с разной задержкой (50, 100 и 200 мс) через стандартный asTransport
+    const makeBranch = (name, ms) => namedSender(
+        longSender(asTransport(serverGateway), ms),
+        name,
+    );
+
+    const splitter = createSplitter({
+        fast: makeBranch("fast-50ms", 50),
+        medium: makeBranch("medium-100ms", 100),
+        slow: makeBranch("slow-200ms", 200),
+    });
+
+    // Оборачиваем клиентский сплиттер в withIdempotency (для генерации токена)
+    const reliableNetwork = withIdempotency(splitter);
+    gameClient.pipe(reliableNetwork);
+
+    // Отправляем одно сообщение — оно уйдёт во все 3 ветки с одним idempotency-токеном
+    gameClient.send({ move: { x: 42, y: 99 } });
+
+    // 1. Через 10 мс на сервере должно быть ещё пусто (самый быстрый канал — 50 мс)
+    await delay(10);
+    assert.equal(
+        receivedMessages.length,
+        0,
+        "gameServer must be empty after 10ms",
+    );
+
+    // 2. Ещё через 50 мс (итого 60 мс) самое быстрое сообщение должно дойти до gameServer
+    await delay(50);
+    assert.equal(
+        receivedMessages.length,
+        1,
+        "gameServer should already have received the fastest message after 60ms",
+    );
+
+    // Проверяем, что данные и имя пришли в одном объекте
+    const firstMsg = receivedMessages[0];
+    assert.deepEqual(firstMsg.move, { x: 42, y: 99 });
+    assert.equal(firstMsg.name, "fast-50ms");
+    assert.equal(typeof firstMsg.idempotency, "string");
+
+    // 3. Ждём ещё 200 мс, чтобы завершились таймеры на 100 и 200 мс
+    await delay(200);
+
+    // 4. Проверяем, что в gameServer не попало ни одного дубликата
+    assert.equal(
+        receivedMessages.length,
+        1,
+        "gameServer must still have exactly one message after slow channels finish",
+    );
+
+    console.log("Победивший канал:", firstMsg.name);
+});
+
