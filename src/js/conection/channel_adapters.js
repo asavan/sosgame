@@ -1,15 +1,3 @@
-export function fromTransport(transport) {
-    return {
-        send(data) {
-            return transport.send(data);
-        },
-
-        setCallback(cb) {
-            transport.on("message", cb);
-        },
-    };
-}
-
 export function bufferedChannel(target, maxBufferSize = 100) {
     const buffer = [];
     let isConnected = false;

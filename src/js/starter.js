@@ -38,6 +38,8 @@ export default async function starter(window, document) {
         mode = await import("./mode/ai.js");
     } else if (settings.mode === "hotseat") {
         mode = await import("./mode/hotseat.js");
+    } else if (settings.mode === "test_pisocket") {
+        mode = await import("./mode/test_pisocket.js");
     } else if (settings.mode === "test_server") {
         mode = await import("./mode/test_server.js");
     } else if (settings.mode === "test_client") {
