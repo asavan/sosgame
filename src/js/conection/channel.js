@@ -1,7 +1,7 @@
 import {createListener} from "./listner.js";
 
-export function createChannel({ ordered = false, _listener = null, _sender = null, _logger = console } = {}) {
-    const listener = _listener || createListener(_logger, ordered);
+export function createChannel({ ordered = false, _listener = null, _sender = null, logger = console } = {}) {
+    const listener = _listener || createListener(logger, ordered);
     const subChannels = new Map();
     let sender = _sender;
 
@@ -14,15 +14,19 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
         setSender,
 
         send(data) {
-            return sender?.send(data);
+            if (!sender) {
+                logger.log("[Channel] DROP send: no sender configured for: " + JSON.stringify(data));
+                return;
+            }
+            return sender.send(data);
         },
 
         channel(name) {
             if (!subChannels.has(name)) {
                 const subChannel = createChannel({
                     _listener: listener.on(name),
-                    _sender: { send: (data) => ch.send({ [name]: data }),
-                        _logger: _logger},
+                    _sender: { send: (data) => ch.send({ [name]: data }) },
+                    logger,
                 });
                 subChannels.set(name, subChannel);
             }
@@ -41,15 +45,13 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
     return ch;
 }
 
-
 export function createSplitter(logger = console, initialChannels = {}) {
     const channels = new Map();
-    const base = createChannel({_logger: logger});
+    const base = createChannel({ logger });
 
-    // Явный метод send: напрямую обходит все добавленные ветки
     function send(data) {
+        logger.log(`[Splitter OUT -> ${channels.size} branches]: ` + JSON.stringify(data));
         for (const ch of channels.values()) {
-            logger.log("splitter send");
             ch.send(data);
         }
     }
@@ -59,8 +61,12 @@ export function createSplitter(logger = console, initialChannels = {}) {
             remove(name);
         }
 
+        logger.log(`[Splitter] Added branch: ${name}`);
         channels.set(name, ch);
-        ch.setCallback((data) => base.call(data));
+        ch.setCallback((data) => {
+            logger.log(`[Splitter IN <- ${name}]: ` + JSON.stringify(data));
+            base.call(data);
+        });
     }
 
     function remove(name) {
@@ -69,6 +75,7 @@ export function createSplitter(logger = console, initialChannels = {}) {
             return;
         }
 
+        logger.log(`[Splitter] Removed branch: ${name}`);
         channels.delete(name);
         ch.setCallback?.(null);
     }
@@ -84,7 +91,6 @@ export function createSplitter(logger = console, initialChannels = {}) {
         remove,
     };
 }
-
 
 export function fromTransport(transport) {
     const ch = createChannel();

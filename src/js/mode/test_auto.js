@@ -7,7 +7,8 @@ import {
 } from "netutils";
 
 import {createChannel} from "../conection/channel.js";
-import {withAddressing, withRecipient, withServerFilter} from "../conection/channel_adapters.js";
+import {withAddressing, withRecipient, withServerFilter, withIdempotency}
+    from "../conection/channel_adapters.js";
 import {createPeerNode} from "../conection/peer_node.js";
 import presenterObj from "../presenter.js";
 import {bindGameChannelToActionFunc} from "../conection/bindings.js";
@@ -209,7 +210,7 @@ export default async function gameMode(window, document, settings, gameFunction)
     const netHandler = await connectNode(node, connectionLogger);
 
     let externalData = null;
-    const gameChan = createChannel({ordered: true});
+    const gameChan = withIdempotency(createChannel({ordered: true}));
     if (netHandler.role === "server") {
         node.gameSplitter.add(
             "ws",
@@ -222,6 +223,7 @@ export default async function gameMode(window, document, settings, gameFunction)
         );
         node.gameSplitter.send({join:{from:myId}});
         externalData = await node.gameSplitter.waitOnce("gameinit");
+        bindGameChannelToActionFunc(game, gameChan, actionsFunc);
         showGameView(document);
         removeElem(qr2);
         node.gameSplitter.remove("ws");
@@ -234,16 +236,16 @@ export default async function gameMode(window, document, settings, gameFunction)
     const presenterInitData = externalData ? externalData.presenter : presenterObj.defaultPresenter(settings);
     const presenter = presenterObj.presenterFunc(presenterInitData, settings);
     const game = gameFunction(window, document, settings, presenter);
-    bindGameChannelToActionFunc(game, gameChan, actionsFunc);
     if (netHandler.role === "server") {
         const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
         lobby.addClient(myId, myId);
-        node.gameSplitter.on("join", (data) => {
+        gameChan.on("join", (data) => {
             connectionLogger.log("join", data);
             lobby.addClient(data.from, data.from);
             const joinedInd = lobby.indById(data.from);
             const serverInd = lobby.indById(myId);
             if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
+                bindGameChannelToActionFunc(game, gameChan, actionsFunc);
                 presenter.resetRound();
                 showGameView(document);
                 removeElem(qr2);

@@ -50,19 +50,78 @@ export function bufferedChannel(target, maxBufferSize = 100) {
     };
 }
 
-export function withAddressing(target, myId) {
+export function withAddressing(target, myId, logger = console) {
     return {
         ...target,
 
-        call(data, ordered = false) {
+        call(data, ordered) {
             if (data.to !== myId) {
+                logger.log(`[withAddressing] Ignored packet (to=${data.to}, expected=${myId})`);
                 return;
             }
+            logger.log(`[withAddressing] Accepted packet for ${myId}`);
             return target.call(data, ordered);
         },
 
         send(data) {
             return target.send({ ...data, from: myId });
+        },
+    };
+}
+
+
+export function withServerFilter(target, serverId, logger = console) {
+    return {
+        ...target,
+
+        call(data, ordered) {
+            if (data.from !== serverId) {
+                logger.log(`[withServerFilter] Ignored packet (from=${data.from}, expected=${serverId})`);
+                return;
+            }
+            logger.log(`[withServerFilter] Accepted packet from ${serverId}`);
+            return target.call(data, ordered);
+        },
+
+        send(data) {
+            return target.send({ ...data, to: serverId });
+        },
+    };
+}
+
+export function withIdempotency(target, maxSize = 1000, logger = console) {
+    const seen = new Set();
+
+    return {
+        ...target,
+
+        call(data, ordered) {
+            const token = data?.idempotency;
+            if (typeof token !== "string") {
+                logger.log("[withIdempotency] DROP: missing idempotency token: " + JSON.stringify(data));
+                return;
+            }
+            if (seen.has(token)) {
+                logger.log(`[withIdempotency] DROP duplicate token: ${token}`);
+                return;
+            }
+
+            if (maxSize > 0) {
+                if (seen.size >= maxSize) {
+                    seen.delete(seen.values().next().value);
+                }
+                seen.add(token);
+            }
+
+            logger.log(`[withIdempotency] PASS token: ${token}`);
+            return target.call(data, ordered);
+        },
+
+        send(data) {
+            return target.send({
+                ...data,
+                idempotency: crypto.randomUUID(),
+            });
         },
     };
 }
@@ -73,55 +132,6 @@ export function withRecipient(target, to) {
 
         send(data) {
             return target.send({ ...data, to });
-        },
-    };
-}
-
-export function withServerFilter(target, serverId) {
-    return {
-        ...target,
-
-        call(data, ordered) {
-            if (data.from !== serverId) {
-                return;
-            }
-            return target.call(data, ordered);
-        },
-
-        send(data) {
-            return target.send({ ...data, to: serverId });
-        },
-    };
-}
-
-export function withIdempotency(target, maxSize = 1000) {
-    const seen = new Set();
-
-    return {
-        ...target,
-
-        call(data, ordered = false) {
-            const token = data.idempotency;
-            if (typeof token !== "string" || seen.has(token)) {
-                return;
-            }
-
-            if (maxSize > 0) {
-                if (seen.size >= maxSize) {
-                    const oldestToken = seen.values().next().value;
-                    seen.delete(oldestToken);
-                }
-                seen.add(token);
-            }
-
-            return target.call(data, ordered);
-        },
-
-        send(data) {
-            return target.send({
-                ...data,
-                idempotency: crypto.randomUUID(),
-            });
         },
     };
 }
