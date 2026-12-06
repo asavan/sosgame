@@ -58,7 +58,7 @@ function createMultiChannel(serverId, logger, options = {}) {
 
         // Иначе обрабатываем на общем уровне (например, первичный запрос join)
         return base.call(data, ordered);
-    }
+    };
 
     const multi = {
         ...base,
