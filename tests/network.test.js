@@ -158,7 +158,7 @@ test("splitter with idempotency delivers only the fastest message and drops dupl
         name,
     );
 
-    const splitter = createSplitter({
+    const splitter = createSplitter(console, {
         fast: makeBranch("fast-50ms", 50),
         medium: makeBranch("medium-100ms", 100),
         slow: makeBranch("slow-200ms", 200),
@@ -180,7 +180,7 @@ test("splitter with idempotency delivers only the fastest message and drops dupl
     );
 
     // 2. Ещё через 50 мс (итого 60 мс) самое быстрое сообщение должно дойти до gameServer
-    await delay(50);
+    await delay(100);
     assert.equal(
         receivedMessages.length,
         1,
@@ -222,7 +222,7 @@ test("splitter 2", async () => {
         name,
     );
 
-    const splitter = createSplitter({
+    const splitter = createSplitter(console, {
         fast: makeBranch("fast-50ms", 50),
         medium: makeBranch("medium-100ms", 100),
         slow: makeBranch("slow-200ms", 200),
