@@ -49,20 +49,25 @@ function createMultiChannel(serverId, logger, options = {}) {
         peers.delete(peerId);
     }
 
+    const call = (data, ordered) => {
+        logger.log("multichan1");
+        // Если отправитель зарегистрирован — отдаём в его персональный подканал
+        if (data.from && peers.has(data.from)) {
+            return peers.get(data.from).call(data, ordered);
+        }
+
+        // Иначе обрабатываем на общем уровне (например, первичный запрос join)
+        return base.call(data, ordered);
+    }
+
     const multi = {
         ...base,
         add,
         remove,
-
-        call(data, ordered) {
-            logger.log("multichan1");
-            // Если отправитель зарегистрирован — отдаём в его персональный подканал
-            if (data.from && peers.has(data.from)) {
-                return peers.get(data.from).call(data, ordered);
-            }
-
-            // Иначе обрабатываем на общем уровне (например, первичный запрос join)
-            return base.call(data, ordered);
+        call,
+        pipe(right) {
+            base.setSender(right);
+            right.setCallback((data) => call(data));
         },
     };
 
@@ -95,8 +100,10 @@ export function startServer(node, logger) {
             },
         });
 
+        logger.log("before Answer " + JSON.stringify(data));
         const answer = await subChan.waitOnce("answer");
         await rtcTransport.processAnswer(answer);
+        logger.log("after Answer " + JSON.stringify(data));
 
         node.attachRtc(data.sessionId, rtcTransport);
         connectedPeers.add(data.sessionId);
