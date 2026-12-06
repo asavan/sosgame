@@ -44,6 +44,8 @@ export default async function starter(window, document) {
         mode = await import("./mode/test_server.js");
     } else if (settings.mode === "test_client") {
         mode = await import("./mode/test_client.js");
+    } else if (settings.mode === "test_auto") {
+        mode = await import("./mode/test_auto.js");
     } else if (settings.mode === "swrtc") {
         mode = await import("./mode/server_webrtc.js");
     } else if (settings.mode === "cwrtc") {

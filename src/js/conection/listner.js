@@ -1,4 +1,4 @@
-export function createListener(defaultOrdered = false) {
+export function createListener(logger, defaultOrdered = false) {
     let handler = null;
     let isRouter = false;
     const subListeners = new Map();
@@ -11,6 +11,7 @@ export function createListener(defaultOrdered = false) {
     }
 
     function on(type, cb) {
+        logger.log("listen on " + type);
         if (!isRouter) {
             isRouter = true;
             subListeners.clear();
@@ -28,7 +29,7 @@ export function createListener(defaultOrdered = false) {
 
         let subListener = subListeners.get(type);
         if (!subListener) {
-            subListener = createListener();
+            subListener = createListener(logger);
             subListeners.set(type, subListener);
         }
 

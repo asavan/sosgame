@@ -77,6 +77,23 @@ export function withRecipient(target, to) {
     };
 }
 
+export function withServerFilter(target, serverId) {
+    return {
+        ...target,
+
+        call(data, ordered) {
+            if (data.from !== serverId) {
+                return;
+            }
+            return target.call(data, ordered);
+        },
+
+        send(data) {
+            return target.send({ ...data, to: serverId });
+        },
+    };
+}
+
 export function withIdempotency(target, maxSize = 1000) {
     const seen = new Set();
 

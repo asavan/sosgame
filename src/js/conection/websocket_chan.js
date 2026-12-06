@@ -3,7 +3,7 @@ function stub() {
     // do nothing.
 }
 
-export function createSignalingChannel(socketUrl, logger) {
+export function jsonSocketChan(socketUrl, logger) {
     const handlers = handlersFunc(["error", "open", "message", "beforeclose", "close"]);
     const ws = new WebSocket(socketUrl);
     const connectionPromise = Promise.withResolvers();

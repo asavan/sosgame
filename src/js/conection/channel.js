@@ -1,7 +1,7 @@
 import {createListener} from "./listner.js";
 
-export function createChannel({ ordered = false, _listener = null, _sender = null } = {}) {
-    const listener = _listener || createListener(ordered);
+export function createChannel({ ordered = false, _listener = null, _sender = null, _logger = console } = {}) {
+    const listener = _listener || createListener(_logger, ordered);
     const subChannels = new Map();
     let sender = _sender;
 
@@ -21,7 +21,8 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
             if (!subChannels.has(name)) {
                 const subChannel = createChannel({
                     _listener: listener.on(name),
-                    _sender: { send: (data) => ch.send({ [name]: data }) },
+                    _sender: { send: (data) => ch.send({ [name]: data }),
+                        _logger: _logger},
                 });
                 subChannels.set(name, subChannel);
             }
@@ -41,9 +42,9 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
 }
 
 
-export function createSplitter(initialChannels = {}) {
+export function createSplitter(logger, initialChannels = {}) {
     const channels = new Map();
-    const base = createChannel();
+    const base = createChannel({_logger: logger});
     base.setSender({
         send(data) {
             for (const ch of channels.values()) {
@@ -84,7 +85,6 @@ export function createSplitter(initialChannels = {}) {
 
 export function fromTransport(transport) {
     const ch = createChannel();
-    let unsubKey = null;
 
     ch.setSender({
         send(data) {
@@ -92,20 +92,14 @@ export function fromTransport(transport) {
         },
     });
 
+    const unsubKey = transport.on("message", (data) => ch.call(data));
+
     return {
         ...ch,
 
-        setCallback(cb) {
-            ch.setCallback(cb);
-
-            // Сработает только если unsubKey не null и не undefined
+        close() {
             if (unsubKey != null) {
                 transport.unsubscribe?.("message", unsubKey);
-                unsubKey = null;
-            }
-
-            if (cb) {
-                unsubKey = transport.on("message", (data) => ch.call(data));
             }
         },
 
@@ -118,7 +112,6 @@ export function fromTransport(transport) {
         },
     };
 }
-
 
 export function createWrappedBranch(transportChan, ...wrappers) {
     const branch = createChannel();
