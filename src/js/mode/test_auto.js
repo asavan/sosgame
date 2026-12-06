@@ -222,6 +222,7 @@ export default async function gameMode(window, document, settings, gameFunction)
         );
         node.gameSplitter.send({join:{from:myId}});
         externalData = await node.gameSplitter.waitOnce("gameinit");
+        showGameView(document);
         removeElem(qr2);
         node.gameSplitter.remove("ws");
         node.gameSplitter.add(
@@ -230,7 +231,7 @@ export default async function gameMode(window, document, settings, gameFunction)
         );
     }
     gameChan.pipe(node.gameSplitter);
-    const presenterInitData = externalData ? externalData : presenterObj.defaultPresenter(settings);
+    const presenterInitData = externalData ? externalData.presenter : presenterObj.defaultPresenter(settings);
     const presenter = presenterObj.presenterFunc(presenterInitData, settings);
     const game = gameFunction(window, document, settings, presenter);
     bindGameChannelToActionFunc(game, gameChan, actionsFunc);
@@ -260,11 +261,10 @@ export default async function gameMode(window, document, settings, gameFunction)
                 serverInd,
                 presenter: presenterObj
             };
-            const chanWithAddr = withRecipient(node.gameChan, data.from);
+            const chanWithAddr = withRecipient(gameChan, data.from);
             chanWithAddr.send({"gameinit": toSend});
             return game.redraw();
         });
-
     }
     if (settings.fastRestart) {
         game.on("winclosed", () => {

@@ -42,16 +42,17 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
 }
 
 
-export function createSplitter(logger, initialChannels = {}) {
+export function createSplitter(logger = console, initialChannels = {}) {
     const channels = new Map();
     const base = createChannel({_logger: logger});
-    base.setSender({
-        send(data) {
-            for (const ch of channels.values()) {
-                ch.send(data);
-            }
-        },
-    });
+
+    // Явный метод send: напрямую обходит все добавленные ветки
+    function send(data) {
+        for (const ch of channels.values()) {
+            logger.log("splitter send");
+            ch.send(data);
+        }
+    }
 
     function add(name, ch) {
         if (channels.has(name)) {
@@ -78,10 +79,12 @@ export function createSplitter(logger, initialChannels = {}) {
 
     return {
         ...base,
+        send,
         add,
         remove,
     };
 }
+
 
 export function fromTransport(transport) {
     const ch = createChannel();
