@@ -1,14 +1,18 @@
+let listenerSeq = 0;
+
+// ==========================================
+// 1. Базовый роутер (createListener)
+// ==========================================
+
 export function createListener(logger = console, defaultOrdered = false) {
+    const id = ++listenerSeq;
     let isRouter = false;
     let handler = null;
     let lastOrdered = Promise.resolve();
     const subListeners = new Map();
 
     function setCallback(cb) {
-        if (isRouter && subListeners.size > 0) {
-            logger.log("[Listener] WARNING: setCallback overwrote active router keys: "
-                + JSON.stringify([...subListeners.keys()]));
-        }
+        logger.log(`[Listener #${id}] setCallback (cb=${Boolean(cb)}), cleared keys=${JSON.stringify([...subListeners.keys()])}`);
         isRouter = false;
         subListeners.clear();
         handler = cb;
@@ -16,7 +20,7 @@ export function createListener(logger = console, defaultOrdered = false) {
 
     function call(data, ordered = defaultOrdered) {
         if (!handler) {
-            logger.log("[Listener] DROP: no handler for data: " + JSON.stringify(data));
+            logger.log(`[Listener #${id}] DROP: no handler for data: ` + JSON.stringify(data));
             return;
         }
 
@@ -26,32 +30,31 @@ export function createListener(logger = console, defaultOrdered = false) {
 
         const next = lastOrdered.then(() => handler(data));
         lastOrdered = next.catch((err) => {
-            logger.error("[Listener] Error in ordered handler: " + (err?.stack || err));
+            logger.error(`[Listener #${id}] Error in ordered handler: ` + (err?.stack || err));
         });
 
         return next;
     }
 
-    function on(type, cb) {
+    function on(type, cb, ordered = false) {
         if (!isRouter) {
             isRouter = true;
             subListeners.clear();
 
             handler = async (data) => {
-                if (!data || typeof data !== "object") {
-                    logger.log("[Listener] DROP: non-object in router: " + JSON.stringify(data));
+                if (!data || typeof data !== "object" || Array.isArray(data)) {
+                    logger.log(`[Listener #${id}] DROP: non-object in router: ` + JSON.stringify(data));
                     return;
                 }
 
                 const incomingKeys = Object.keys(data);
                 const registeredKeys = [...subListeners.keys()];
-                logger.log(`[Listener] Router IN keys=${JSON.stringify(incomingKeys)}, 
-                    registered=${JSON.stringify(registeredKeys)}`);
+                logger.log(`[Listener #${id}] Router IN keys=${JSON.stringify(incomingKeys)}, registered=${JSON.stringify(registeredKeys)}`);
 
                 const tasks = [];
                 for (const [key, value] of Object.entries(data)) {
                     if (subListeners.has(key)) {
-                        logger.log(`[Listener] Dispatching key "${key}"`);
+                        logger.log(`[Listener #${id}] Dispatching key "${key}"`);
                         tasks.push(subListeners.get(key).call(value));
                     }
                 }
@@ -60,18 +63,20 @@ export function createListener(logger = console, defaultOrdered = false) {
         }
 
         if (cb === null) {
-            logger.log(`[Listener] Unsubscribed from key: "${type}"`);
+            logger.log(`[Listener #${id}] Unsubscribed from key: "${type}"`);
             subListeners.delete(type);
             return;
         }
 
         if (!subListeners.has(type)) {
-            subListeners.set(type, createListener(logger, defaultOrdered));
+            const child = createListener(logger, ordered);
+            logger.log(`[Listener #${id}] Created subListener #${child.id} for key "${type}"`);
+            subListeners.set(type, child);
         }
 
         const subListener = subListeners.get(type);
         if (cb) {
-            logger.log(`[Listener] Subscribed to key: "${type}"`);
+            logger.log(`[Listener #${id}] Subscribed to key "${type}" -> subListener #${subListener.id}`);
             subListener.setCallback(cb);
         }
 
@@ -79,6 +84,7 @@ export function createListener(logger = console, defaultOrdered = false) {
     }
 
     function waitOnce(type) {
+        logger.log(`[Listener #${id}] waitOnce("${type}")`);
         return new Promise((resolve) => {
             on(type, (data) => {
                 subListeners.delete(type);
@@ -88,6 +94,7 @@ export function createListener(logger = console, defaultOrdered = false) {
     }
 
     return {
+        id,
         setCallback,
         call,
         on,

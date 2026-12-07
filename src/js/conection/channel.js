@@ -21,10 +21,16 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
             return sender.send(data);
         },
 
-        channel(name) {
+        channel(name, { ordered: subOrdered = false } = {}) {
             if (!subChannels.has(name)) {
                 const subChannel = createChannel({
-                    _listener: listener.on(name),
+                    ordered: subOrdered,
+                    _listener: listener.on(
+                        name,
+                        (data) => logger.log(
+                            `[Channel "${name}"] No real handler for: ` + JSON.stringify(data)),
+                        subOrdered,
+                    ),
                     _sender: { send: (data) => ch.send({ [name]: data }) },
                     logger,
                 });
@@ -32,7 +38,6 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
             }
             return subChannels.get(name);
         },
-
         pipe(right) {
             if (sender && sender !== right) {
                 sender.setCallback?.(null);
@@ -127,4 +132,16 @@ export function createWrappedBranch(transportChan, ...wrappers) {
     const wrapped = wrappers.reduce((acc, wrap) => wrap(acc), branch);
     wrapped.pipe(transportChan);
     return wrapped;
+}
+
+export function pipe(left, right, logger = console) {
+    logger.log(`[PIPE] Connecting left=#${left.id} <--- right=#${right.id}`);
+    left.setSender(right);
+    right.setCallback((data) => left.call(data));
+
+    return () => {
+        logger.log(`[PIPE] Disconnecting left=#${left.id} <--- right=#${right.id}`);
+        left.setSender(null);
+        right.setCallback?.(null);
+    };
 }

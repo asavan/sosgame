@@ -6,7 +6,7 @@ import {
     netObj, removeElem, delayReject, createDataChannelV2, lobby as lobbyFunc, showGameView
 } from "netutils";
 
-import {createChannel} from "../conection/channel.js";
+import {createChannel, pipe} from "../conection/channel.js";
 import {withAddressing, withRecipient, withServerFilter, withIdempotency}
     from "../conection/channel_adapters.js";
 import {createPeerNode} from "../conection/peer_node.js";
@@ -211,6 +211,7 @@ export default async function gameMode(window, document, settings, gameFunction)
 
     let externalData = null;
     const gameChan = withIdempotency(createChannel({ordered: true}));
+    pipe(gameChan, node.gameSplitter);
     if (netHandler.role === "server") {
         node.gameSplitter.add(
             "ws",
@@ -221,9 +222,9 @@ export default async function gameMode(window, document, settings, gameFunction)
             "ws",
             withAddressing(node.mainChan.channel("game"), myId),
         );
-        node.gameSplitter.send({join:{from:myId}});
-        externalData = await node.gameSplitter.waitOnce("gameinit");
-        bindGameChannelToActionFunc(game, gameChan, actionsFunc);
+        gameChan.send({join:{from:myId}});
+        externalData = await gameChan.waitOnce("gameinit");
+        connectionLogger.log("game ready");
         showGameView(document);
         removeElem(qr2);
         node.gameSplitter.remove("ws");
@@ -232,7 +233,6 @@ export default async function gameMode(window, document, settings, gameFunction)
             withServerFilter(node.mainChan.channel("game"), myId),
         );
     }
-    gameChan.pipe(node.gameSplitter);
     const presenterInitData = externalData ? externalData.presenter : presenterObj.defaultPresenter(settings);
     const presenter = presenterObj.presenterFunc(presenterInitData, settings);
     const game = gameFunction(window, document, settings, presenter);
@@ -267,6 +267,10 @@ export default async function gameMode(window, document, settings, gameFunction)
             chanWithAddr.send({"gameinit": toSend});
             return game.redraw();
         });
+    } else {
+        connectionLogger.log("bind message");
+        bindGameChannelToActionFunc(game, gameChan, actionsFunc);
+        connectionLogger.log("after bind message");
     }
     if (settings.fastRestart) {
         game.on("winclosed", () => {

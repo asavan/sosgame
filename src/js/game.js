@@ -119,7 +119,9 @@ export default function game(_window, document, settings, presenter) {
         }
         promises.push(redraw());
         // not wait this
-        handlers.call("message", obj);
+        if (obj.playerId === presenter.getClientIndex()) {
+            handlers.call("message", obj);
+        }
         await Promise.allSettled(promises);
     });
 
