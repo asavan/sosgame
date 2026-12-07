@@ -110,7 +110,7 @@ export function startServer(node, logger) {
         connectedPeers.add(data.sessionId);
     });
 
-    multichan.pipe(node.mainChan.channel("network"));
+    pipe(multichan, node.mainChan.channel("network"));
 
     // Единый формат ответа
     return {
@@ -157,10 +157,9 @@ export async function startClient(node, logger, joinTimeout = null) {
     const rtcTransport = createDataChannelV2(logger, false);
     const answer = await rtcTransport.processOffer(offer);
     networkChan.send({ answer });
-
-    node.attachRtc(serverId, rtcTransport);
-
-    await rtcTransport.ready();
+    rtcTransport.ready().then(() => {
+        node.attachRtc(serverId, rtcTransport);
+    });
 
     // Тот же самый формат ответа, что и у сервера
     return {

@@ -1,51 +1,39 @@
 export function bufferedChannel(target, maxBufferSize = 100) {
     const buffer = [];
-    let isConnected = false;
-    let activeSender = null;
-
-    target.setSender({
-        send(data) {
-            if (!isConnected) {
-                if (buffer.length >= maxBufferSize) {
-                    buffer.shift();
-                }
-                buffer.push(data);
-                return;
-            }
-            return activeSender?.send(data);
-        },
-        setCallback(cb) {
-            activeSender?.setCallback?.(cb);
-        },
-    });
+    let isReady = false;
 
     function flush() {
-        while (buffer.length > 0) {
-            activeSender?.send(buffer.shift());
+        while (buffer.length > 0 && isReady) {
+            const data = buffer.shift();
+            target.send(data);
         }
     }
 
     return {
         ...target,
 
+        // pipe(wrappedChan, right) вызовет этот метод при подключении или отключении (null)
         setSender(newSender) {
-            activeSender = newSender;
-        },
+            target.setSender(newSender);
+            isReady = Boolean(newSender);
 
-        pipe(right) {
-            if (activeSender && activeSender !== right) {
-                activeSender.setCallback?.(null);
+            if (isReady) {
+                flush();
             }
-            activeSender = right;
-            right.setCallback((data) => target.call(data));
-            isConnected = true;
-            flush();
         },
 
-        unpipe() {
-            isConnected = false;
-            activeSender?.setCallback?.(null);
-            activeSender = null;
+        send(data) {
+            if (!isReady) {
+                if (maxBufferSize > 0) {
+                    if (buffer.length >= maxBufferSize) {
+                        buffer.shift();
+                    }
+                    buffer.push(data);
+                }
+                return;
+            }
+
+            return target.send(data);
         },
     };
 }

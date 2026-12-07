@@ -127,20 +127,11 @@ export function fromTransport(transport) {
     };
 }
 
-export function createWrappedBranch(transportChan, ...wrappers) {
-    const branch = createChannel();
-    const wrapped = wrappers.reduce((acc, wrap) => wrap(acc), branch);
-    wrapped.pipe(transportChan);
-    return wrapped;
-}
-
-export function pipe(left, right, logger = console) {
-    logger.log(`[PIPE] Connecting left=#${left.id} <--- right=#${right.id}`);
+export function pipe(left, right) {
     left.setSender(right);
     right.setCallback((data) => left.call(data));
 
     return () => {
-        logger.log(`[PIPE] Disconnecting left=#${left.id} <--- right=#${right.id}`);
         left.setSender(null);
         right.setCallback?.(null);
     };
