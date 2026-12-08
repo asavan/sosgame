@@ -10,7 +10,7 @@ import {
 } from "netutils";
 
 import {packSDP, sendSound} from "../ggwave_client.js";
-import {unpackSDP, waitForSound} from "../ggwave_server.js";
+import {stopSound, unpackSDP, waitForSound} from "../ggwave_server.js";
 
 
 import {createChannel, pipe, fromTransport} from "../conection/channel.js";
@@ -470,6 +470,7 @@ export default async function gameMode(window, document, settings, gameFunction)
                 bindGameChannelToActionFunc(game, gameChan, actionsFunc);
                 presenter.resetRound();
                 showGameView(document);
+                stopSound();
                 handle.reset();
 
                 if (node.mainChan) {

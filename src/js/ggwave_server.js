@@ -4,6 +4,11 @@ import {GGWaveAudio} from "ggwave-js/web-audio";
 // https://github.com/ggerganov/ggwave
 // https://github.com/themonnie/ggwave-js
 
+
+
+// Переиспользуем один экземпляр GGWaveAudio, чтобы не упереться в лимит AudioContext браузера
+let sharedAudio = null;
+
 function addColons(cleanHash) {
     const pairs = [];
 
@@ -59,19 +64,78 @@ export async function unlockLocalNetworkIP(logger) {
     }
 }
 
-export async function waitForSound(logger) {
-    const audio = new GGWaveAudio();
-    await audio.init();
+async function getAudioInstance() {
+    if (!sharedAudio) {
+        const audio = new GGWaveAudio();
+        await audio.init();
+        sharedAudio = audio;
+    }
+    return sharedAudio;
+}
 
-    const promise = Promise.withResolvers();
+export async function waitForSound(logger = console) {
+    const audio = await getAudioInstance();
+    const { promise, resolve } = Promise.withResolvers();
 
-    logger.log("waitForSound1");
+    logger.log("Sound listening started");
 
     await audio.startListening((data, text) => {
-        logger.log("Received: " + text);
+        if (!text) {
+            return;
+        }
+        logger.log("Received via sound: " + text);
         audio.stopListening();
-        promise.resolve(text);
+        resolve(text);
     });
-    logger.log("waitForSound2");
-    return promise.promise;
+
+    return promise;
+}
+
+export function stopSound() {
+    sharedAudio?.stopListening?.();
+}
+
+
+export function createSoundChannel(logger = console) {
+    let audio = null;
+
+    async function getAudio() {
+        if (!audio) {
+            audio = new GGWaveAudio();
+            await audio.init();
+        }
+        return audio;
+    }
+
+    async function waitForSound() {
+        const instance = await getAudio();
+        const { promise, resolve } = Promise.withResolvers();
+
+        logger.log("Sound listening started");
+        await instance.startListening((data, text) => {
+            if (!text) {
+                return;
+            }
+            logger.log("Received via sound: " + text);
+            instance.stopListening();
+            resolve(text);
+        });
+
+        return promise;
+    }
+
+    async function sendSound(text) {
+        const instance = await getAudio();
+        await instance.send(text);
+    }
+
+    function stop() {
+        audio?.stopListening?.();
+    }
+
+    return {
+        sendSound,
+        stop,
+        waitForSound,
+    };
 }
