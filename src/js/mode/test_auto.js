@@ -1,9 +1,8 @@
-import {makeQr} from "./server_helper.js";
 import actionsFunc from "../actions.js";
 
 import {
     addServerBtns, loggerFunc,
-    netObj, removeElem, delayReject, createDataChannelV2, lobby as lobbyFunc, showGameView
+    netObj, delayReject, createDataChannelV2, lobby as lobbyFunc, showGameView
 } from "netutils";
 
 import {createChannel, pipe} from "../conection/channel.js";
@@ -13,6 +12,7 @@ import {createPeerNode} from "../conection/peer_node.js";
 import presenterObj from "../presenter.js";
 import {bindGameChannelToActionFunc} from "../conection/bindings.js";
 import {jsonSocketChan} from "../conection/websocket_chan.js";
+import {qrHandler} from "../views/manual-qr.js";
 
 function createMultiChannel(serverId, logger, options = {}) {
     const base = createChannel(options);
@@ -92,7 +92,7 @@ export function startServer(node, logger) {
         const subChan = multichan.add(data.sessionId);
 
         const rtcTransport = createDataChannelV2(logger, true);
-        const offer = await rtcTransport.createOffer();
+        const offer = await rtcTransport.createOffer(data.sessionId);
 
         subChan.send({
             remote: {
@@ -194,11 +194,11 @@ export async function connectNode(node, logger, {mode = "auto", timeout = 2000} 
 
 export default async function gameMode(window, document, settings, gameFunction) {
     const connectionLogger = loggerFunc(document, settings, 5);
+    const handle = qrHandler(window, document);
     addServerBtns(window, document, settings);
     const myId = netObj.getMyId(window, settings, Math.random);
     const mainSection = document.querySelector(".game");
     mainSection.classList.add("hidden");
-    const qr2 = makeQr(window, document, settings);
 
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
     connectionLogger.log(socketUrl);
@@ -212,6 +212,9 @@ export default async function gameMode(window, document, settings, gameFunction)
     const gameChan = withIdempotency(createChannel({ordered: true}));
     pipe(gameChan, node.gameSplitter);
     if (netHandler.role === "server") {
+        const staticHost = netObj.getHostUrl(settings, window.location);
+        handle.set(staticHost);
+
         node.gameSplitter.add(
             "ws",
             node.mainChan.channel("game")
@@ -225,11 +228,10 @@ export default async function gameMode(window, document, settings, gameFunction)
         externalData = await gameChan.waitOnce("gameinit");
         connectionLogger.log("game ready");
         showGameView(document);
-        removeElem(qr2);
         node.gameSplitter.remove("ws");
         node.gameSplitter.add(
             "ws",
-            withServerFilter(node.mainChan.channel("game"), myId),
+            withServerFilter(node.mainChan.channel("game"), externalData.serverId),
         );
     }
     const presenterInitData = externalData ? externalData.presenter : presenterObj.defaultPresenter(settings);
@@ -247,7 +249,8 @@ export default async function gameMode(window, document, settings, gameFunction)
                 bindGameChannelToActionFunc(game, gameChan, actionsFunc);
                 presenter.resetRound();
                 showGameView(document);
-                removeElem(qr2);
+                handle.reset();
+                // removeElem(qr2);
                 node.gameSplitter.remove("ws");
                 node.gameSplitter.add(
                     "ws",
