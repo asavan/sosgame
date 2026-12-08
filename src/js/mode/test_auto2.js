@@ -52,7 +52,7 @@ function showQr(window, document, settings, dataToSend, logger) {
     if (dataToSend) {
         const finalData = {
             "webrtc": dataToSend,
-            "mode": "test_client"
+            "mode": "test_auto"
         };
         const jsonString = JSON.stringify(finalData);
         const encoded3 = JSONCrush.crush(jsonString);
@@ -237,16 +237,12 @@ export async function connectNode(node, logger, {mode = "auto", timeout = 2000} 
         return startClient(node, logger);
     }
 
-    if (mode === "auto") {
-        try {
-            return await startClient(node, logger, timeout);
-        } catch (e) {
-            logger.error(e);
-            return startServer(node, logger);
-        }
+    try {
+        return await startClient(node, logger, timeout);
+    } catch (e) {
+        logger.error(e);
+        return startServer(node, logger);
     }
-
-    throw new Error(`Unknown network mode: ${mode}`);
 }
 
 // ============================================================================
@@ -288,11 +284,11 @@ function createOfflineSlotManager(window, document, settings, node, handle, logg
             return;
         }
 
-        await rtcC.processAnswer(answer);
-        await rtcC.ready();
-
+        rtcC.processAnswer(answer);
         node.attachRtc(slotId, rtcC);
         logger.log("Offline RTC peer connected: " + slotId);
+        await rtcC.ready();
+        logger.log("Offline RTC peer ready: " + slotId);
 
         if (token === activeSlotToken) {
             if (node.mainChan) {

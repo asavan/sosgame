@@ -58,7 +58,7 @@ export function createListener(logger = console, defaultOrdered = false) {
 
         if (!subListeners.has(type)) {
             const child = createListener(logger, ordered);
-            logger.log(`[Listener] Created subListener #${child.id} for key "${type}"`);
+            logger.log(`[Listener] Created subListener for key "${type}"`);
             subListeners.set(type, child);
         }
 
