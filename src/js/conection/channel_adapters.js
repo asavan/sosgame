@@ -77,7 +77,7 @@ export function withServerFilter(target, serverId, logger = console) {
     };
 }
 
-export function withIdempotency(target, maxSize = 1000, logger = console) {
+export function withIdempotency(target, randGen = () => crypto.randomUUID(), maxSize = 1000, logger = console) {
     const seen = new Set();
 
     return {
@@ -108,7 +108,7 @@ export function withIdempotency(target, maxSize = 1000, logger = console) {
         send(data) {
             return target.send({
                 ...data,
-                idempotency: crypto.randomUUID(),
+                idempotency: randGen(),
             });
         },
     };

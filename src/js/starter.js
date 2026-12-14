@@ -1,5 +1,6 @@
 import {assert, loggerFunc, parseZipSettings} from "netutils";
 import gameFunction from "./game.js";
+import packageVars from "../../package.json" with { type: "json" };
 import settings from "./settings.js";
 import {appConnector} from "./app_connector.js";
 
@@ -7,6 +8,9 @@ function adjustSettings(settings) {
     if (settings.colorOrder.length > settings.playerLimit) {
         settings.colorOrder.splice(settings.playerLimit);
     }
+    settings.game = packageVars.name;
+    settings.version = packageVars.version;
+    console.log(settings.game);
 }
 
 function adjustMode(changed, settings, queryString) {
@@ -44,7 +48,7 @@ export default async function starter(window, document) {
         mode = await import("./mode/test_server.js");
     } else if (settings.mode === "test_client") {
         mode = await import("./mode/test_client.js");
-    } else if (settings.mode === "test_auto") {
+    } else if (settings.mode === "auto") {
         mode = await import("./mode/test_auto2.js");
     } else if (settings.mode === "swrtc") {
         mode = await import("./mode/server_webrtc.js");

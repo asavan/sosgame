@@ -41,6 +41,10 @@
             android:exported="true" />
 
         <service
+            android:name="com.luigivampa92.ndefemulation.hce.NfcType4TagNdefEmulationService"
+            android:enabled="false" />
+
+        <service
             android:name=".MdnsForegroundService"
             android:foregroundServiceType="connectedDevice"
             android:exported="false" />

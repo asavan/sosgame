@@ -6,7 +6,8 @@ import {
     lobby as lobbyFunc,
     showGameView,
     addButton,
-    scanBarcode
+    scanBarcode,
+    random
 } from "netutils";
 
 import {packSDP, sendSound} from "../ggwave_client.js";
@@ -52,7 +53,6 @@ function showQr(window, document, settings, dataToSend, logger) {
     if (dataToSend) {
         const finalData = {
             "webrtc": dataToSend,
-            "mode": "test_auto"
         };
         const jsonString = JSON.stringify(finalData);
         const encoded3 = JSONCrush.crush(jsonString);
@@ -253,7 +253,7 @@ function createOfflineSlotManager(window, document, settings, node, handle, logg
 
     return async function openOfflineClientSlot() {
         const token = ++activeSlotToken;
-        const slotId = "qr-peer-" + crypto.randomUUID().slice(0, 6);
+        const slotId = "qr-peer-" + random.makeId(6, Math.random);
 
         // Запускаем waitForSound синхронно до любых await, чтобы сохранить жест клика
         const rawSoundPromise = waitForSound(logger);
@@ -415,7 +415,7 @@ export default async function gameMode(window, document, settings, gameFunction)
     let externalData = null;
     const gameChan = withIdempotency(
         createChannel({ ordered: true, logger: connectionLogger }),
-        1000,
+        ()=> random.makeId(8, Math.random), 1000,
         connectionLogger,
     );
     pipe(gameChan, node.gameSplitter, connectionLogger);

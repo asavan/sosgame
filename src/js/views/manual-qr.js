@@ -1,4 +1,4 @@
-import {makeQrStr} from "netutils";
+import {makeQrStrV2} from "netutils";
 
 export function qrHandler(window, document) {
     const image = {
@@ -24,7 +24,7 @@ export function qrHandlerImage(window, document, image) {
         if (code) {
             code.remove();
         }
-        code = makeQrStr(inputVal, null, document, {}, image);
+        code = makeQrStrV2(inputVal, document, image);
     };
     inEl.oninput = showQr;
 

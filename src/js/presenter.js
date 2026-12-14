@@ -20,8 +20,6 @@ function defaultPresenter(settings) {
         clientUserIdx : settings.colorOrder.indexOf(settings.color),
         currentUserIdx : 0,
         playersSize : settings.playerLimit,
-        activeCellIndex : -1,
-        activeDigitIndex : -1,
         lastMove : -1,
         gameover : true,
         round: 0,
@@ -32,9 +30,11 @@ function defaultPresenter(settings) {
 }
 
 export function presenterFunc({currentUserIdx, clientUserIdx, playersSize,
-    activeCellIndex, activeDigitIndex, lastMove, gameover, round, moveCount, fieldArr, movesIdx}, settings) {
+    lastMove, gameover, round, moveCount, fieldArr, movesIdx}, settings) {
 
     let field = fieldObj.field(fieldArr);
+    let activeCellIndex = -1;
+    let activeDigitIndex = -1;
 
     const presenterQueue = PromiseQueue(console);
     const handlers = handlersFunc(["moveEnd", "nextPlayer", "gameover"]);
@@ -139,14 +139,6 @@ export function presenterFunc({currentUserIdx, clientUserIdx, playersSize,
 
     const enum1 = () => enumerate();
 
-    const calcLastMoveRes = () => {
-        if (lastMove < 0) {
-            return fieldObj.IMPOSSIBLE_MOVE;
-        }
-        const res = field.checkWinning(lastMove);
-        return res;
-    };
-
     const setMyTurn = () => {
         currentUserIdx = clientUserIdx;
     };
@@ -167,7 +159,7 @@ export function presenterFunc({currentUserIdx, clientUserIdx, playersSize,
     const getPlayersSize = () => playersSize;
 
     const toJson = (externalClientIndex) => ({currentUserIdx, clientUserIdx: externalClientIndex, playersSize,
-        activeCellIndex, activeDigitIndex, lastMove, gameover, fieldArr: field.toArr(), movesIdx, moveCount});
+        lastMove, gameover, fieldArr: field.toArr(), movesIdx, moveCount});
 
     const isMyMove = () => !gameover && currentUserIdx === clientUserIdx;
 
@@ -210,7 +202,6 @@ export function presenterFunc({currentUserIdx, clientUserIdx, playersSize,
         toJson,
         isGameOver,
         isMyMove,
-        calcLastMoveRes,
         getCurrentIndex,
         setClientIndex,
         getClientIndex,

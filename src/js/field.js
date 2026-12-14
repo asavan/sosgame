@@ -48,22 +48,29 @@ function field(arrInn) {
     const fieldSize = arr.length - 4;
     const size = () => fieldSize;
     const inBounds = (pos) => pos >= 0 && pos < fieldSize;
+    const at = (pos) => arr[pos+2];
+    const atSafe = (ind) => {
+        if (!inBounds(ind)) {
+            return -1;
+        }
+        return at(ind);
+    };
+    const isEmpty = (pos) => at(pos) === 0;
     const checkWinning = (pos) => {
-        for (let i = pos+2; i < pos + 5; ++i) {
-            const res = arr[i-2] === 5 && arr[i-1] === 2 && arr[i] === 5;
+        for (let i = pos; i < pos + 3; ++i) {
+            const res = atSafe(i-2) === 5 && atSafe(i-1) === 2 && atSafe(i) === 5;
             if (res) {
                 return WINNING_MOVE;
             }
         }
         for (let i = 0; i < fieldSize; i++) {
-            if (arr[i+2] === 0) {
+            if (isEmpty(i)) {
                 return NORMAL_MOVE;
             }
         }
         return DRAW_MOVE;
     };
 
-    const isEmpty = (pos) => arr[2+pos] === 0;
     const canSet = (pos) => inBounds(pos) && isEmpty(pos);
     const setStr = (c, pos) => {
         arr[2+pos] = stringToVal(c);
@@ -100,6 +107,7 @@ function field(arrInn) {
     const clone = () => field(arrInn);
     const toArr = () => arr.slice(2, -2);
     const movesLeft = () => arr.reduce((accumulator, currentValue) => accumulator + (currentValue === 0), 0);
+    const moveCount = () => size() - movesLeft();
     const asString = () => toArr().map(valueToString).join("");
     return {
         size,
@@ -109,6 +117,7 @@ function field(arrInn) {
         canSet,
         clone,
         movesLeft,
+        moveCount,
         toArr,
         asString,
         // for tests
