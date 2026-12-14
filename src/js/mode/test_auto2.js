@@ -64,7 +64,7 @@ function showQr(window, document, settings, dataToSend, logger) {
     return url4;
 }
 
-function showQr2(window, document, settings, dataToSend) {
+function showQr2(dataToSend) {
     const jsonString = JSON.stringify(dataToSend);
     // const encoded2 = LZString.compressToEncodedURIComponent(jsonString);
     const encoded3 = JSONCrush.crush(jsonString);
@@ -310,7 +310,7 @@ function connectClientWithQrOffer(window, document, settings, node, handle, myId
         const packedData = packSDP(answerData.sdp, logger);
 
         // Полный ответ показываем в QR, сжатый (140 байт) — готовим для кнопки звука
-        const answerQrUrl = showQr2(window, document, settings, { answer: answerData }, logger);
+        const answerQrUrl = showQr2({ answer: answerData });
         handle.set(answerQrUrl);
 
         addButton(window, document, "🔊", "sound-send", async () => {
@@ -399,7 +399,6 @@ async function connectStandardOrOfflineServer(window, document, settings, node, 
 export default async function gameMode(window, document, settings, gameFunction) {
     const connectionLogger = loggerFunc(document, settings, 5);
     const handle = qrHandler(window, document);
-    addServerBtns(window, document, settings);
 
     const myId = netObj.getMyId(window, settings, Math.random);
     const mainSection = document.querySelector(".game");
@@ -421,6 +420,7 @@ export default async function gameMode(window, document, settings, gameFunction)
     pipe(gameChan, node.gameSplitter, connectionLogger);
 
     if (netHandler.role === "server") {
+        addServerBtns(window, document, settings);
         // Кнопка никогда не блокируется и не запускается без клика
         addButton(window, document, "🎙️", "invite-offline-peer", openOfflineSlot);
 
