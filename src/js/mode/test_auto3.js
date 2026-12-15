@@ -55,13 +55,11 @@ export default async function gameMode(window, document, settings, gameFunction)
 
     if (settings.fastRestart) {
         game.on("winclosed", () => {
-            logger.log("curIndex " + presenter.getCurrentIndex());
-            presenter.nextRound();
-            logger.log("isMy " + presenter.isMyMove());
-            logger.log("gameOver " + presenter.isGameOver());
-            logger.log("curIndex " + presenter.getCurrentIndex());
-            logger.log("clIndex " + presenter.getClientIndex());
-            game.redraw();
+            if (network.role === "server") {
+                game.nextRound();
+            } else {
+                game.onNewRound();
+            }
         });
     }
 

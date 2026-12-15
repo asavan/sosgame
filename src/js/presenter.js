@@ -193,8 +193,12 @@ export function presenterFunc({currentUserIdx, clientUserIdx, playersSize,
     };
 
     const nextRound = () => {
+        if (!gameover) {
+            return false;
+        }
         ++round;
         resetRound();
+        return true;
     };
 
     return {

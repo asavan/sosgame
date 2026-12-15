@@ -1,6 +1,7 @@
 function init(game) {
     return {
-        "message": game.onMessage
+        "message": game.onMessage,
+        "newround": game.onNewRound
     };
 }
 

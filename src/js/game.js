@@ -101,7 +101,7 @@ export default function game(_window, document, settings, presenter) {
     root.style.setProperty("--field-size", presenter.size());
     // field.classList.remove("disabled");
 
-    const handlers = handlersFunc(["message", "gameover", "started", "winclosed"]);
+    const handlers = handlersFunc(["message", "newround", "gameover", "started", "winclosed"]);
     const on = handlers.on;
     const overlay = setupOverlay(document, handlers);
 
@@ -174,6 +174,20 @@ export default function game(_window, document, settings, presenter) {
         return result;
     }
 
+
+    const onNewRound = () => {
+        overlay.classList.remove("show");
+        const changed = presenter.nextRound();
+        if (changed) {
+            game.redraw();
+        }
+    };
+
+    const nextRound = () => {
+        onNewRound();
+        handlers.call("newround", {});
+    };
+
     initField(document, presenter.size(), "cell", box);
     box.addEventListener("click", handleBox, false);
     digits.addEventListener("click", handleClickDigits, false);
@@ -184,6 +198,8 @@ export default function game(_window, document, settings, presenter) {
         on,
         actionKeys,
         onMessage,
+        onNewRound,
+        nextRound,
         redraw
     };
 }
