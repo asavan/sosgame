@@ -1,6 +1,6 @@
 import { netObj, random } from "netutils";
 import { createChannel, pipe } from "./channel.js";
-import { withAddressing, withServerFilter, withIdempotency } from "./channel_adapters.js";
+import { withAddressing, withServerFilter, withIdempotency, withTempChannel } from "./channel_adapters.js";
 import { createPeerNode } from "./peer_node.js";
 import { jsonSocketChan } from "./websocket_chan.js";
 import { bindWebRtc } from "./webrtc.js";
@@ -20,10 +20,11 @@ function createGameChannel(gameSplitter, logger) {
 function initServerNetwork({ window, document, settings, myId, qrHandle, logger }) {
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
     const wsTransport = socketUrl ? jsonSocketChan(socketUrl, logger) : null;
+    const sessionId = random.makeId(8, Math.random);
 
     let hasActiveOfflineSlots = false;
 
-    const node = createPeerNode(wsTransport, logger, myId);
+    const node = createPeerNode(wsTransport, logger, sessionId);
     const onPeerConnected = (peerId, rtcTransport) => node.attachRtc(peerId, rtcTransport);
 
     const syncOnlineQr = () => {
@@ -82,24 +83,25 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, logger 
     };
 }
 
-async function connectOnlineClient({ socketUrl, myId, logger, onConnected = null }) {
+async function connectOnlineClient({ socketUrl, logger, onWsConnected = null }) {
     if (!socketUrl) {
         throw new Error("NO_WS_URL_FOR_CLIENT");
     }
 
     const wsTransport = jsonSocketChan(socketUrl, logger);
     await wsTransport.ready();
-    onConnected?.();
+    onWsConnected?.();
 
-    const node = createPeerNode(wsTransport, logger, myId);
+    const sessionId = random.makeId(8, Math.random);
+    const node = createPeerNode(wsTransport, logger, sessionId);
+
     const rtc = bindWebRtc(node.mainChan.channel("network"), {
         sessionId: node.sessionId,
         logger,
         onPeerConnected: (peerId, rtcTransport) => node.attachRtc(peerId, rtcTransport),
     });
 
-    const { serverId } = await rtc.join();
-    node.gameSplitter.add("ws", withServerFilter(node.mainChan.channel("game"), serverId, logger));
+    rtc.join().catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
 
     return node;
 }
@@ -107,6 +109,7 @@ async function connectOnlineClient({ socketUrl, myId, logger, onConnected = null
 async function initClientNetwork({ window, document, settings, myId, qrHandle, logger }) {
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
 
+    let node;
     if (settings.webrtc) {
         const offlineFlow = connectOfflineClient({
             window,
@@ -116,27 +119,46 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, l
             qrHandle,
             logger,
         }).then((rtcTransport) => {
-            const node = createPeerNode(null, logger, myId);
-            node.attachRtc("offline-server", rtcTransport);
-            return node;
+            const offlineNode = createPeerNode(null, logger, random.makeId(8, Math.random));
+            offlineNode.attachRtc("offline-server", rtcTransport);
+            return offlineNode;
         });
 
         const wsFlow = connectOnlineClient({
             socketUrl,
-            myId,
             logger,
-            onConnected: () => qrHandle.reset(),
+            onWsConnected: () => qrHandle.reset(),
         });
 
-        const node = socketUrl ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
-        return {
-            gameChan: createGameChannel(node.gameSplitter, logger),
-        };
+        node = socketUrl ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
+    } else {
+        node = await connectOnlineClient({ socketUrl, logger });
     }
 
-    const node = await connectOnlineClient({ socketUrl, myId, logger });
+    const gameChan = createGameChannel(node.gameSplitter, logger);
+
+    const handshake = () => {
+        gameChan.send({ join: { from: myId } });
+        return gameChan.waitOnce("gameinit");
+    };
+
+    // Временная подписка с гарантированной отпиской ровно в одном блоке
+    const initData = node.mainChan
+        ? await withTempChannel(
+            node.gameSplitter,
+            "ws",
+            withAddressing(node.mainChan.channel("game"), myId, logger),
+            handshake,
+        )
+        : await handshake();
+
+    if (node.mainChan) {
+        node.gameSplitter.add("ws", withServerFilter(node.mainChan.channel("game"), initData.serverId, logger));
+    }
+
     return {
-        gameChan: createGameChannel(node.gameSplitter, logger),
+        gameChan,
+        initData,
     };
 }
 

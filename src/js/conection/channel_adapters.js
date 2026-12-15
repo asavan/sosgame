@@ -123,3 +123,12 @@ export function withRecipient(target, to) {
         },
     };
 }
+
+export async function withTempChannel(splitter, name, channel, fn) {
+    splitter.add(name, channel);
+    try {
+        return await fn();
+    } finally {
+        splitter.remove(name);
+    }
+}
