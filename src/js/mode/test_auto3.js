@@ -6,18 +6,28 @@ import { qrHandler } from "../views/manual-qr.js";
 import { bindGameChannelToActionFunc } from "../conection/bindings.js";
 import { initGameNetwork } from "../conection/network_setup.js";
 
-function setupServerLobby({ window, document, settings, myId, network, presenter, game, qrHandle, logger }) {
-    const { gameChan, offlineSlot } = network;
-
-    addServerBtns(window, document, settings);
-    addButton(window, document, "🎙️", "invite-offline-peer", offlineSlot.openSlot);
-
+export function startServerLobby({
+    document,
+    settings,
+    myId,
+    gameChan,
+    presenter,
+    game,
+    onLobbyFilled = null,
+    logger = console,
+}) {
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
 
     gameChan.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
         lobby.addClient(data.from, data.from);
+
+        if (lobby.size() > settings.playerLimit) {
+            lobby.removeClient?.(data.from);
+            logger.log(`Lobby is full (${settings.playerLimit}), ignoring join from ${data.from}`);
+            return;
+        }
 
         const joinedInd = lobby.indById(data.from);
         const serverInd = lobby.indById(myId);
@@ -26,8 +36,8 @@ function setupServerLobby({ window, document, settings, myId, network, presenter
             bindGameChannelToActionFunc(game, gameChan, actionsFunc);
             presenter.resetRound();
             showGameView(document);
-            offlineSlot.cancelAll();
-            qrHandle.reset();
+            onLobbyFilled?.();
+            game.redraw();
         }
 
         const initPayload = {
@@ -38,15 +48,9 @@ function setupServerLobby({ window, document, settings, myId, network, presenter
         };
 
         withRecipient(gameChan, data.from).send({ gameinit: initPayload });
-        return game.redraw();
     });
-}
 
-async function joinClientToGame({ myId, gameChan, logger }) {
-    gameChan.send({ join: { from: myId } });
-    const initData = await gameChan.waitOnce("gameinit");
-    logger.log("game ready");
-    return initData;
+    return lobby;
 }
 
 export default async function gameMode(window, document, settings, gameFunction) {
@@ -65,16 +69,30 @@ export default async function gameMode(window, document, settings, gameFunction)
         logger,
     });
 
-    const initData = network.role === "client"
-        ? await joinClientToGame({ myId, gameChan: network.gameChan, logger })
-        : null;
+    const presenterData = network.initData
+        ? network.initData.presenter
+        : presenterObj.defaultPresenter(settings);
 
-    const presenterData = initData ? initData.presenter : presenterObj.defaultPresenter(settings);
     const presenter = presenterObj.presenterFunc(presenterData, settings);
     const game = gameFunction(window, document, settings, presenter);
 
     if (network.role === "server") {
-        setupServerLobby({ window, document, settings, myId, network, presenter, game, qrHandle, logger });
+        addServerBtns(window, document, settings);
+        addButton(window, document, "🎙️", "invite-offline-peer", network.offlineSlot.openSlot);
+
+        startServerLobby({
+            document,
+            settings,
+            myId,
+            gameChan: network.gameChan,
+            presenter,
+            game,
+            logger,
+            onLobbyFilled: () => {
+                network.offlineSlot.cancelAll();
+                qrHandle.reset();
+            },
+        });
     } else {
         bindGameChannelToActionFunc(game, network.gameChan, actionsFunc);
         showGameView(document);

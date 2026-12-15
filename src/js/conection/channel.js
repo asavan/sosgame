@@ -111,10 +111,15 @@ export function fromTransport(transport) {
     return {
         ...ch,
 
+        ready() {
+            return transport.ready ? transport.ready() : Promise.resolve();
+        },
+
         close() {
             if (unsubKey != null) {
                 transport.unsubscribe?.("message", unsubKey);
             }
+            transport.close?.();
         },
 
         pipe() {
