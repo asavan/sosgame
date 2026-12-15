@@ -94,7 +94,7 @@ export function bindWebRtc(
             peerChan.send({ offer });
 
             const answer = await peerChan.waitOnce("answer");
-            await rtcTransport.processAnswer(answer);
+            rtcTransport.processAnswer(answer);
             await rtcTransport.ready();
 
             peers.add(peerId);
