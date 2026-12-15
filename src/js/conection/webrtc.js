@@ -1,12 +1,8 @@
-import { pipe, fromTransport } from "./channel.js";
+import { pipe } from "./channel.js";
 import { withAddressing } from "./channel_adapters.js";
 import { createDataChannelV2, random } from "netutils";
 import { createMultiChannel } from "./miltichan.js";
-import {createSupabaseTransport} from "./supaTransport.js";
 
-// ============================================================================
-// 2. Стратегия 1: Один общий канал (WS) — без лишних пакетов
-// ============================================================================
 export function createSingleChannelStrategy(lobbyChan, myId, logger) {
     const multichan = createMultiChannel(myId, logger);
     pipe(multichan, lobbyChan);
@@ -22,21 +18,12 @@ export function createSingleChannelStrategy(lobbyChan, myId, logger) {
         connectPeer(serverId) {
             return multichan.add(serverId);
         },
-        closePeer(peerId) {
+        closeSignaling(peerId) {
             multichan.remove(peerId);
         },
     };
 }
 
-// ============================================================================
-// 3. Стратегия 2: Supabase (новая комната + подтверждение входа клиента)
-// ============================================================================
-export function createSupabaseChannelFactory(supaClient, logger = console) {
-    return function openChannel(channelName, options = {}) {
-        const transport = createSupabaseTransport(channelName, supaClient, logger);
-        return fromTransport(transport, logger, options);
-    };
-}
 
 export function createSupabaseRtcStrategy(openChannel, myId) {
     const peerChannels = new Map();
@@ -59,7 +46,7 @@ export function createSupabaseRtcStrategy(openChannel, myId) {
             peerChan.send({ ready: true });
             return peerChan;
         },
-        closePeer(peerId) {
+        closeSignaling(peerId) {
             const chan = peerChannels.get(peerId);
             if (chan) {
                 chan.close?.();
@@ -69,9 +56,6 @@ export function createSupabaseRtcStrategy(openChannel, myId) {
     };
 }
 
-// ============================================================================
-// 4. Универсальная привязка WebRTC-сигналинга поверх любого канала
-// ============================================================================
 export function bindWebRtc(
     lobbyChan,
     { sessionId, onPeerConnected, channelStrategy = null, logger = console },
@@ -83,7 +67,6 @@ export function bindWebRtc(
     const peers = new Set();
     const pendingPeers = new Set();
 
-    // Входящий join
     signalingChan.on("join", async (data) => {
         const peerId = data.sessionId;
         if (!peerId || peerId === sessionId) {
@@ -118,11 +101,10 @@ export function bindWebRtc(
             onPeerConnected(peerId, rtcTransport);
         } finally {
             pendingPeers.delete(peerId);
-            strategy.closePeer(peerId);
+            strategy.closeSignaling(peerId);
         }
     });
 
-    // Исходящий join
     async function join() {
         const remotePromise = addressedLobby.waitOnce("remote");
         addressedLobby.send({ join: { sessionId } });
@@ -135,13 +117,18 @@ export function bindWebRtc(
         const answer = await rtcTransport.processOffer(offer);
         peerChan.send({ answer });
 
-        rtcTransport.ready().then(() => {
+        const readyPromise = rtcTransport.ready().then(() => {
             peers.add(serverId);
-            strategy.closePeer(serverId);
+            strategy.closeSignaling(serverId);
             onPeerConnected(serverId, rtcTransport);
+            return rtcTransport;
         });
 
-        return { serverId, peers };
+        return {
+            serverId,
+            peers,
+            ready: () => readyPromise,
+        };
     }
 
     return {
@@ -151,10 +138,16 @@ export function bindWebRtc(
         cancelJoin() {
             addressedLobby.on("remote", null);
         },
+        destroy() {
+            addressedLobby.on("remote", null);
+            signalingChan.on("join", null);
+            peers.clear();
+            pendingPeers.clear();
+        },
         removePeer(peerId) {
             peers.delete(peerId);
             pendingPeers.delete(peerId);
-            strategy.closePeer(peerId);
+            strategy.closeSignaling(peerId);
         },
     };
 }

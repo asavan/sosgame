@@ -1,4 +1,4 @@
-import { netObj, random, delayReject } from "netutils";
+import { netObj, random, delayReject, delay } from "netutils";
 import { createChannel, pipe, fromTransport } from "./channel.js";
 import { withAddressing, withServerFilter, withIdempotency, withTempChannel } from "./channel_adapters.js";
 import { createPeerNode } from "./peer_node.js";
@@ -21,9 +21,7 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
     const sessionId = random.makeId(8, Math.random);
     let hasActiveOfflineSlots = false;
 
-    const node = createPeerNode(null, logger, sessionId);
-    node.mainChan = mainChan;
-
+    const node = createPeerNode(logger);
     const onPeerConnected = (peerId, rtcTransport) => node.attachRtc(peerId, rtcTransport);
 
     const syncOnlineQr = () => {
@@ -42,7 +40,7 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
 
     if (mainChan) {
         bindWebRtc(mainChan.channel("network"), {
-            sessionId: node.sessionId,
+            sessionId,
             logger,
             onPeerConnected,
         });
@@ -78,7 +76,7 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
     };
 }
 
-async function connectOnlineClient({ mainChan, logger, cleanup, onWsConnected = null }) {
+async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsConnected = null }) {
     if (!mainChan) {
         throw new Error("NO_MAIN_CHAN_FOR_CLIENT");
     }
@@ -87,28 +85,39 @@ async function connectOnlineClient({ mainChan, logger, cleanup, onWsConnected = 
     onWsConnected?.();
 
     const sessionId = random.makeId(8, Math.random);
-    const node = createPeerNode(null, logger, sessionId);
-    node.mainChan = mainChan;
+    const node = createPeerNode(logger);
+    let isRtcConnected = false;
 
     const networkChan = mainChan.channel("network");
     const rtc = bindWebRtc(networkChan, {
-        sessionId: node.sessionId,
+        sessionId,
         logger,
-        onPeerConnected: (peerId, rtcTransport) => node.attachRtc(peerId, rtcTransport),
+        onPeerConnected: (peerId, rtcTransport) => {
+            isRtcConnected = true;
+            node.attachRtc(peerId, rtcTransport);
+            rtc.destroy();
+
+            if (!settings.keepWsConnected) {
+                node.gameSplitter.remove("ws");
+                mainChan.close?.();
+            }
+        },
     });
 
-    cleanup.push(() => {
-        rtc.cancelJoin();
-        networkChan.on("join", null);
-    });
+    cleanup.push(() => rtc.destroy());
 
-    rtc.join().catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
+    const rtcReadyPromise = rtc.join().then((res) => res.ready());
+    rtcReadyPromise.catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
 
-    return node;
+    return {
+        node,
+        waitRtcHeadStart: () => Promise.race([rtcReadyPromise.catch(() => {}), delay(500)]),
+        shouldKeepWs: () => Boolean(settings.keepWsConnected) || !isRtcConnected,
+    };
 }
 
 async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan, logger }, cleanup = []) {
-    let node;
+    let connection;
     if (settings.webrtc) {
         const offlineFlow = connectOfflineClient({
             window,
@@ -118,23 +127,31 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
             qrHandle,
             logger,
         }).then((rtcTransport) => {
-            const offlineNode = createPeerNode(null, logger, random.makeId(8, Math.random));
-            offlineNode.attachRtc("offline-server", rtcTransport);
-            return offlineNode;
+            const node = createPeerNode(logger);
+            node.attachRtc("offline-server", rtcTransport);
+            return {
+                node,
+                hasMainChan: false,
+                waitRtcHeadStart: () => Promise.resolve(),
+                shouldKeepWs: () => false,
+            };
         });
 
         const wsFlow = connectOnlineClient({
             mainChan,
+            settings,
             logger,
             cleanup,
             onWsConnected: () => qrHandle.reset(),
-        });
+        }).then((res) => ({ ...res, hasMainChan: true }));
 
-        node = mainChan ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
+        connection = mainChan ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
     } else {
-        node = await connectOnlineClient({ mainChan, logger, cleanup });
+        const res = await connectOnlineClient({ mainChan, settings, logger, cleanup });
+        connection = { ...res, hasMainChan: true };
     }
 
+    const { node, hasMainChan, waitRtcHeadStart, shouldKeepWs } = connection;
     const gameChan = createGameChannel(node.gameSplitter, logger);
 
     const handshake = () => {
@@ -142,17 +159,21 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         return gameChan.waitOnce("gameinit");
     };
 
-    const initData = node.mainChan
+    if (hasMainChan) {
+        await waitRtcHeadStart();
+    }
+
+    const initData = hasMainChan && shouldKeepWs()
         ? await withTempChannel(
             node.gameSplitter,
             "ws",
-            withAddressing(node.mainChan.channel("game"), myId, logger),
+            withAddressing(mainChan.channel("game"), myId, logger),
             handshake,
         )
         : await handshake();
 
-    if (node.mainChan) {
-        node.gameSplitter.add("ws", withServerFilter(node.mainChan.channel("game"), initData.serverId, logger));
+    if (hasMainChan && shouldKeepWs()) {
+        node.gameSplitter.add("ws", withServerFilter(mainChan.channel("game"), initData.serverId, logger));
     }
 
     return {

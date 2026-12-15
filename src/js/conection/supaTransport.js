@@ -1,4 +1,5 @@
 import { handlersFunc } from "netutils";
+import { fromTransport } from "./channel.js";
 
 export function createSupabaseTransport(name, supaClient, logger = console) {
     const handlers = handlersFunc(["error", "open", "message", "beforeclose", "close"]);
@@ -62,5 +63,12 @@ export function createSupabaseTransport(name, supaClient, logger = console) {
         close,
         ready,
         reset,
+    };
+}
+
+export function createSupabaseChannelFactory(supaClient, logger = console) {
+    return function openChannel(channelName, options = {}) {
+        const transport = createSupabaseTransport(channelName, supaClient, logger);
+        return fromTransport(transport, logger, options);
     };
 }

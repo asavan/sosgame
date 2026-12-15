@@ -1,18 +1,25 @@
 import {fromTransport, createSplitter} from "./channel.js";
 
-export function createPeerNode(wsTransport = null, logger = console, sessionId = crypto.randomUUID()) {
+function createRtcChannelName(peerId) {
+    return `rtc-${peerId}`;
+}
+
+export function createPeerNode(logger = console) {
     const gameSplitter = createSplitter(logger);
 
-    const mainChan = wsTransport ? fromTransport(wsTransport) : null;
-
     function attachRtc(peerId, rtcTransport) {
-        gameSplitter.add(peerId, fromTransport(rtcTransport));
+        const rtcChan = fromTransport(rtcTransport, logger);
+        gameSplitter.add(createRtcChannelName(peerId), rtcChan);
+        return rtcChan;
+    }
+
+    function detachRtc(peerId) {
+        gameSplitter.remove(createRtcChannelName(peerId));
     }
 
     return {
-        sessionId,
-        mainChan,
         gameSplitter,
         attachRtc,
+        detachRtc,
     };
 }
