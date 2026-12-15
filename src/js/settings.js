@@ -9,7 +9,7 @@ export default {
     logLevel: 2,
     serverId: "",
     logicDebug: true,
-    fastRestart: false,
+    fastRestart: true,
     colorOrder: ["blue", "red", "green", "yellow"],
     colors: ["blue", "red", "green", "yellow"],
     color: "blue",

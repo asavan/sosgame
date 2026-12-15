@@ -158,8 +158,18 @@ export function presenterFunc({currentUserIdx, clientUserIdx, playersSize,
     const getClientIndex = () => clientUserIdx;
     const getPlayersSize = () => playersSize;
 
-    const toJson = (externalClientIndex) => ({currentUserIdx, clientUserIdx: externalClientIndex, playersSize,
-        lastMove, gameover, fieldArr: field.toArr(), movesIdx, moveCount});
+    const toJson = (externalClientIndex) => (
+        {
+            currentUserIdx,
+            clientUserIdx: externalClientIndex,
+            playersSize,
+            lastMove,
+            gameover,
+            round,
+            moveCount,
+            fieldArr: field.toArr(),
+            movesIdx
+        });
 
     const isMyMove = () => !gameover && currentUserIdx === clientUserIdx;
 

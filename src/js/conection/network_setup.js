@@ -1,28 +1,42 @@
 import { netObj, random, delayReject, delay } from "netutils";
-import { createChannel, pipe, fromTransport } from "./channel.js";
-import { withAddressing, withServerFilter, withIdempotency, withTempChannel } from "./channel_adapters.js";
-import { createPeerNode } from "./peer_node.js";
+import { createChannel, pipe, fromTransport, createSplitter } from "./channel.js";
+import { withAddressing, withServerFilter, withIdempotency } from "./channel_adapters.js";
 import { jsonSocketChan } from "./websocket_chan.js";
 import { bindWebRtc } from "./webrtc.js";
 import { createOfflineSlotManager, connectOfflineClient } from "./offline.js";
 
+function createRtcLobbyBranchName(peerId) {
+    return `rtc-${peerId}`;
+}
+
+function createRtcGameBranchName(playerId, peerId) {
+    return `rtc-${playerId}-${peerId}`;
+}
+
 function createGameChannel(gameSplitter, logger) {
-    const gameChan = withIdempotency(
+    const chan = withIdempotency(
         createChannel({ ordered: true, logger }),
         () => random.makeId(8, Math.random),
         1000,
         logger,
     );
-    pipe(gameChan, gameSplitter, logger);
-    return gameChan;
+    pipe(chan, gameSplitter, logger);
+    return chan;
 }
 
 function initServerNetwork({ window, document, settings, myId, qrHandle, mainChan, logger }) {
     const sessionId = random.makeId(8, Math.random);
+    const lobbySplitter = createSplitter(logger);
+    const gameSplitter = createSplitter(logger);
+    const pendingPeers = new Map();
+    const rtcPlayers = new Set();
     let hasActiveOfflineSlots = false;
 
-    const node = createPeerNode(logger);
-    const onPeerConnected = (peerId, rtcTransport) => node.attachRtc(peerId, rtcTransport);
+    const onPeerConnected = (peerId, rtcTransport) => {
+        const peerChan = fromTransport(rtcTransport, logger);
+        pendingPeers.set(peerId, peerChan);
+        lobbySplitter.add(createRtcLobbyBranchName(peerId), peerChan.channel("lobby"));
+    };
 
     const syncOnlineQr = () => {
         if (!mainChan) {
@@ -44,7 +58,7 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
             logger,
             onPeerConnected,
         });
-        node.gameSplitter.add("ws", withAddressing(mainChan.channel("game"), myId, logger));
+        lobbySplitter.add("ws", withAddressing(mainChan.channel("lobby"), myId, logger));
     }
 
     const offlineSlot = createOfflineSlotManager({
@@ -68,7 +82,32 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
     syncOnlineQr();
 
     return {
-        gameChan: createGameChannel(node.gameSplitter, logger),
+        lobbySplitter,
+        gameChan: createGameChannel(gameSplitter, logger),
+        acceptPlayer(playerId) {
+            if (pendingPeers.size === 0) {
+                return;
+            }
+
+            for (const [peerId, peerChan] of pendingPeers.entries()) {
+                gameSplitter.add(createRtcGameBranchName(playerId, peerId), peerChan);
+                pendingPeers.delete(peerId);
+            }
+            rtcPlayers.add(playerId);
+        },
+        finalizeLobbyPlayers(playerIds) {
+            const hasNonRtcPlayers = playerIds.some((id) => id !== myId && !rtcPlayers.has(id));
+            if (mainChan && hasNonRtcPlayers) {
+                gameSplitter.add("ws", withAddressing(mainChan.channel("game"), myId, logger));
+            }
+        },
+        rejectExcessPeers() {
+            for (const [peerId, peerChan] of pendingPeers.entries()) {
+                lobbySplitter.remove(createRtcLobbyBranchName(peerId));
+                peerChan.close?.();
+                pendingPeers.delete(peerId);
+            }
+        },
         offlineSlot: {
             ...offlineSlot,
             openSlot: openOfflineSlot,
@@ -85,22 +124,15 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsCo
     onWsConnected?.();
 
     const sessionId = random.makeId(8, Math.random);
-    const node = createPeerNode(logger);
-    let isRtcConnected = false;
+    let peerChan = null;
 
     const networkChan = mainChan.channel("network");
     const rtc = bindWebRtc(networkChan, {
         sessionId,
         logger,
         onPeerConnected: (peerId, rtcTransport) => {
-            isRtcConnected = true;
-            node.attachRtc(peerId, rtcTransport);
+            peerChan = fromTransport(rtcTransport, logger);
             rtc.destroy();
-
-            if (!settings.keepWsConnected) {
-                node.gameSplitter.remove("ws");
-                mainChan.close?.();
-            }
         },
     });
 
@@ -110,9 +142,9 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsCo
     rtcReadyPromise.catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
 
     return {
-        node,
+        getPeerChan: () => peerChan,
         waitRtcHeadStart: () => Promise.race([rtcReadyPromise.catch(() => {}), delay(500)]),
-        shouldKeepWs: () => Boolean(settings.keepWsConnected) || !isRtcConnected,
+        shouldKeepWs: () => Boolean(settings.keepWsConnected) || !peerChan,
     };
 }
 
@@ -127,11 +159,10 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
             qrHandle,
             logger,
         }).then((rtcTransport) => {
-            const node = createPeerNode(logger);
-            node.attachRtc("offline-server", rtcTransport);
+            const peerChan = fromTransport(rtcTransport, logger);
             return {
-                node,
                 hasMainChan: false,
+                getPeerChan: () => peerChan,
                 waitRtcHeadStart: () => Promise.resolve(),
                 shouldKeepWs: () => false,
             };
@@ -151,33 +182,60 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         connection = { ...res, hasMainChan: true };
     }
 
-    const { node, hasMainChan, waitRtcHeadStart, shouldKeepWs } = connection;
-    const gameChan = createGameChannel(node.gameSplitter, logger);
-
-    const handshake = () => {
-        gameChan.send({ join: { from: myId } });
-        return gameChan.waitOnce("gameinit");
-    };
+    const { hasMainChan, getPeerChan, waitRtcHeadStart, shouldKeepWs } = connection;
 
     if (hasMainChan) {
         await waitRtcHeadStart();
     }
 
-    const initData = hasMainChan && shouldKeepWs()
-        ? await withTempChannel(
-            node.gameSplitter,
-            "ws",
-            withAddressing(mainChan.channel("game"), myId, logger),
-            handshake,
-        )
-        : await handshake();
-
+    const lobbySplitter = createSplitter(logger);
+    const peerChan = getPeerChan();
+    if (peerChan) {
+        lobbySplitter.add(createRtcLobbyBranchName("server"), peerChan.channel("lobby"));
+    }
     if (hasMainChan && shouldKeepWs()) {
-        node.gameSplitter.add("ws", withServerFilter(mainChan.channel("game"), initData.serverId, logger));
+        lobbySplitter.add("ws", withAddressing(mainChan.channel("lobby"), myId, logger));
+    }
+
+    const handshakeChan = createChannel({ logger });
+
+    const detachLobby = () => {
+        pipe(createChannel(), lobbySplitter);
+        lobbySplitter.remove(createRtcLobbyBranchName("server"));
+        lobbySplitter.remove("ws");
+    };
+
+    cleanup.push(detachLobby);
+
+    handshakeChan.on("lobbyoverflow", (data) => {
+        logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
+    });
+
+    pipe(handshakeChan, lobbySplitter, logger);
+    handshakeChan.send({ join: { from: myId } });
+
+    let initData;
+    try {
+        initData = await handshakeChan.waitOnce("gameinit");
+    } finally {
+        detachLobby();
+    }
+
+    const gameSplitter = createSplitter(logger);
+    if (peerChan) {
+        gameSplitter.add(createRtcLobbyBranchName("server"), peerChan);
+    }
+
+    if (hasMainChan) {
+        if (shouldKeepWs()) {
+            gameSplitter.add("ws", withServerFilter(mainChan.channel("game"), initData.serverId, logger));
+        } else {
+            mainChan.close?.();
+        }
     }
 
     return {
-        gameChan,
+        gameChan: createGameChannel(gameSplitter, logger),
         initData,
     };
 }

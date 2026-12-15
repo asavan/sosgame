@@ -1,57 +1,10 @@
 import actionsFunc from "../actions.js";
-import { addServerBtns, loggerFunc, netObj, lobby as lobbyFunc, showGameView, addButton } from "netutils";
-import { withRecipient } from "../conection/channel_adapters.js";
+import { addServerBtns, loggerFunc, netObj, showGameView, addButton } from "netutils";
 import presenterObj from "../presenter.js";
 import { qrHandler } from "../views/manual-qr.js";
 import { bindGameChannelToActionFunc } from "../conection/bindings.js";
 import { initGameNetwork } from "../conection/network_setup.js";
-
-export function startServerLobby({
-    document,
-    settings,
-    myId,
-    gameChan,
-    presenter,
-    game,
-    onLobbyFilled = null,
-    logger = console,
-}) {
-    const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
-    lobby.addClient(myId, myId);
-
-    gameChan.on("join", (data) => {
-        logger.log("join " + JSON.stringify(data));
-        lobby.addClient(data.from, data.from);
-
-        if (lobby.size() > settings.playerLimit) {
-            lobby.removeClient?.(data.from);
-            logger.log(`Lobby is full (${settings.playerLimit}), ignoring join from ${data.from}`);
-            return;
-        }
-
-        const joinedInd = lobby.indById(data.from);
-        const serverInd = lobby.indById(myId);
-
-        if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
-            bindGameChannelToActionFunc(game, gameChan, actionsFunc);
-            presenter.resetRound();
-            showGameView(document);
-            onLobbyFilled?.();
-            game.redraw();
-        }
-
-        const initPayload = {
-            serverId: myId,
-            joinedInd,
-            serverInd,
-            presenter: presenter.toJson(joinedInd),
-        };
-
-        withRecipient(gameChan, data.from).send({ gameinit: initPayload });
-    });
-
-    return lobby;
-}
+import { startServerLobby } from "./lobby_manager.js";
 
 export default async function gameMode(window, document, settings, gameFunction) {
     const logger = loggerFunc(document, settings, 5);
@@ -84,7 +37,7 @@ export default async function gameMode(window, document, settings, gameFunction)
             document,
             settings,
             myId,
-            gameChan: network.gameChan,
+            network,
             presenter,
             game,
             logger,
@@ -100,7 +53,12 @@ export default async function gameMode(window, document, settings, gameFunction)
 
     if (settings.fastRestart) {
         game.on("winclosed", () => {
+            logger.log("curIndex " + presenter.getCurrentIndex());
             presenter.nextRound();
+            logger.log("isMy " + presenter.isMyMove());
+            logger.log("gameOver " + presenter.isGameOver());
+            logger.log("curIndex " + presenter.getCurrentIndex());
+            logger.log("clIndex " + presenter.getClientIndex());
             game.redraw();
         });
     }
