@@ -3,7 +3,7 @@ import { createChannel, pipe, fromTransport, createSplitter } from "./channel.js
 import { withAddressing, withServerFilter, withIdempotency } from "./channel_adapters.js";
 import { jsonSocketChan } from "./websocket_chan.js";
 import { bindWebRtc } from "./webrtc.js";
-import { createOfflineSlotManager, connectOfflineClient } from "./offline.js";
+import { createOfflineSlotManager, startOfflineClient } from "./offline.js";
 
 function createRtcLobbyBranchName(peerId) {
     return `rtc-${peerId}`;
@@ -151,14 +151,16 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsCo
 async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan, logger }, cleanup = []) {
     let connection;
     if (settings.webrtc) {
-        const offlineFlow = connectOfflineClient({
+        const offlineClient = startOfflineClient({
             window,
             document,
             offer: settings.webrtc,
             slotToken: settings.slot,
             qrHandle,
             logger,
-        }).then((rtcTransport) => {
+        });
+
+        const offlineFlow = offlineClient.ready().then((rtcTransport) => {
             const peerChan = fromTransport(rtcTransport, logger);
             return {
                 hasMainChan: false,
@@ -173,7 +175,7 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
             settings,
             logger,
             cleanup,
-            onWsConnected: () => qrHandle.reset(),
+            onWsConnected: () => offlineClient.cancel(),
         }).then((res) => ({ ...res, hasMainChan: true }));
 
         connection = mainChan ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;

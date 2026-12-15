@@ -31,7 +31,8 @@ export default async function gameMode(window, document, settings, gameFunction)
 
     if (network.role === "server") {
         addServerBtns(window, document, settings);
-        addButton(window, document, "🎙️", "invite-offline-peer", network.offlineSlot.openSlot);
+        const inviteBtn = addButton(window, document, "🎙️", "invite-offline-peer",
+            network.offlineSlot.openSlot);
 
         startServerLobby({
             document,
@@ -42,6 +43,7 @@ export default async function gameMode(window, document, settings, gameFunction)
             game,
             logger,
             onLobbyFilled: () => {
+                inviteBtn.remove();
                 network.offlineSlot.cancelAll();
                 qrHandle.reset();
             },

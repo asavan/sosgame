@@ -172,10 +172,7 @@ export function createOfflineSlotManager({
     };
 }
 
-// ============================================================================
-// 2. Клиентский вход по QR-офферу (возвращает answer вместе с slotToken)
-// ============================================================================
-export async function connectOfflineClient({
+export function startOfflineClient({
     window,
     document,
     offer,
@@ -183,23 +180,43 @@ export async function connectOfflineClient({
     qrHandle,
     logger = console,
 }) {
-    const rtcTransport = createDataChannelV2(logger, false);
-    const answerData = await rtcTransport.processOffer(offer);
+    let soundBtn = null;
+    let isCancelled = false;
 
-    const packedSdp = packSDP(answerData.sdp, logger);
-    const soundPayload = `${slotToken}|${packedSdp}`;
+    const cleanup = () => {
+        soundBtn?.remove();
+        soundBtn = null;
+        qrHandle.reset();
+    };
 
-    qrHandle.set(encodeAnswerQr(answerData, slotToken));
-    const soundBtn = addButton(window, document, "🔊", "sound-send", async () => {
-        logger.log(`Sending SDP answer via sound (slot: ${slotToken})`);
-        await sendSound(soundPayload, logger);
-    });
+    const promise = (async () => {
+        const rtcTransport = createDataChannelV2(logger, false);
+        const answerData = await rtcTransport.processOffer(offer);
+        if (isCancelled) {
+            return null;
+        }
 
-    await rtcTransport.ready();
+        const packedSdp = packSDP(answerData.sdp, logger);
+        const soundPayload = `${slotToken}|${packedSdp}`;
 
-    soundBtn.remove();
-    qrHandle.reset();
-    logger.log("Offline RTC channel ready!");
+        qrHandle.set(encodeAnswerQr(answerData, slotToken));
+        soundBtn = addButton(window, document, "🔊", "sound-send", async () => {
+            logger.log(`Sending SDP answer via sound (slot: ${slotToken})`);
+            await sendSound(soundPayload, logger);
+        });
 
-    return rtcTransport;
+        await rtcTransport.ready();
+        cleanup();
+        logger.log("Offline RTC channel ready!");
+
+        return rtcTransport;
+    })();
+
+    return {
+        ready: () => promise,
+        cancel() {
+            isCancelled = true;
+            cleanup();
+        },
+    };
 }
