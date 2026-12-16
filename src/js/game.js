@@ -54,7 +54,6 @@ function draw(presenter, box) {
     for (const [i, obj] of iter) {
         const tile = box.childNodes[i];
         const val = obj.text;
-        console.log("draw " + JSON.stringify(obj));
 
         tile.textContent = val.toString();
         if (tile.textContent === " ") {
@@ -109,9 +108,7 @@ export default function game(_window, document, settings, presenter) {
     const actionKeys = handlers.actionKeys;
 
     const redraw = () => {
-        console.log("redraw1");
         drawField(presenter, box, digits, field);
-        console.log("redraw2");
         return Promise.resolve();
     };
 

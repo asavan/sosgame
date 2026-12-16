@@ -32,9 +32,15 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
 
     const onPeerConnected = (peerId, rtcTransport) => {
         const peerChan = fromTransport(rtcTransport, logger);
-        lobbyChan.add(createRtcLobbyBranchName(peerId), {
+        const lobbyBranchName = createRtcLobbyBranchName(peerId);
+        peerChan.onClose(() => {
+            logger.log(`RTC peer ${peerId} closed, removing from lobby`);
+            lobbyChan.remove(lobbyBranchName);
+        });
+        lobbyChan.add(lobbyBranchName, {
             lobbyChan: peerChan.channel("lobby"),
             gameChan: peerChan,
+            onClose: (cb) => peerChan.onClose(cb),
             close: () => peerChan.close?.(),
         });
     };
@@ -105,6 +111,10 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
                 ? "ws"
                 : createRtcGameBranchName(playerId, peerSessionId);
             gameSplitter.add(gameBranchName, branch.gameChan);
+            branch.onClose?.(() => {
+                logger.log(`Game branch ${gameBranchName} closed, removing from gameSplitter`);
+                gameSplitter.remove(gameBranchName);
+            });
         },
         dropFromLobby(peerSessionId) {
             const branch = lobbyChan.getBranchBySession(peerSessionId);
@@ -230,7 +240,12 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
 
     const gameSplitter = createSplitter(logger);
     if (peerChan) {
-        gameSplitter.add(createRtcLobbyBranchName("server"), peerChan);
+        const serverRtcBranch = createRtcLobbyBranchName("server");
+        gameSplitter.add(serverRtcBranch, peerChan);
+        peerChan.onClose(() => {
+            logger.log("Server RTC channel closed, removing from gameSplitter");
+            gameSplitter.remove(serverRtcBranch);
+        });
     }
 
     if (hasMainChan) {

@@ -122,6 +122,15 @@ export function fromTransport(transport) {
             transport.close?.();
         },
 
+        onClose(handler) {
+            const closeKey = transport.on?.("close", handler);
+            return () => {
+                if (closeKey != null) {
+                    transport.unsubscribe?.("close", closeKey);
+                }
+            };
+        },
+
         pipe() {
             throw new Error("Cannot call pipe() on a transport channel.");
         },
