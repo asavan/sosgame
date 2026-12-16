@@ -100,7 +100,7 @@ function restrictTransportChannel(ch) {
     const throwListenError = (method) => {
         throw new Error(
             `Cannot call .${method}() directly on a transport channel. ` +
-            `Create a channel via createChannel(), apply wrappers, and connect via pipe(chan, transportChan).`
+            "Create a channel via createChannel(), apply wrappers, and connect via pipe(chan, transportChan)."
         );
     };
 
