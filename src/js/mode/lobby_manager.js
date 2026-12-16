@@ -14,12 +14,11 @@ export function startServerLobby({
     onLobbyFilled = null,
     logger = console,
 }) {
-    const { gameChan, lobbySplitter } = network;
+    const { gameChan } = network;
     const lobbyChan = createChannel({ logger });
 
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
-    const acceptedPlayers = new Set([myId]);
 
     lobbyChan.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
@@ -28,19 +27,17 @@ export function startServerLobby({
         if (lobby.size() > settings.playerLimit) {
             lobby.removeClient?.(data.from);
             logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${data.from}`);
-            withRecipient(lobbyChan, data.from).send({ lobbyoverflow: { serverId: myId } });
-            network.rejectExcessPeers?.();
+            withRecipient(lobbyChan, data.sessionId).send({ lobbyoverflow: { serverId: myId } });
+            network.dropFromLobby?.(data.sessionId);
             return;
         }
 
-        acceptedPlayers.add(data.from);
-        network.acceptPlayer?.(data.from);
+        network.promoteToGame?.(data.sessionId, data.from);
 
         const joinedInd = lobby.indById(data.from);
         const serverInd = lobby.indById(myId);
 
         if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
-            network.finalizeLobbyPlayers?.([...acceptedPlayers]);
             bindGameChannelToActionFunc(game, gameChan, actionsFunc);
             presenter.resetRound();
             showGameView(document);
@@ -55,10 +52,10 @@ export function startServerLobby({
             presenter: presenter.toJson(joinedInd),
         };
 
-        withRecipient(lobbyChan, data.from).send({ gameinit: initPayload });
+        withRecipient(lobbyChan, data.sessionId).send({ gameinit: initPayload });
     });
 
-    pipe(lobbyChan, lobbySplitter, logger);
+    pipe(lobbyChan, network.lobbyChan, logger);
 
     return lobby;
 }

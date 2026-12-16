@@ -132,6 +132,67 @@ export function fromTransport(transport) {
     };
 }
 
+export function createRoutedSplitter(logger = console) {
+    const base = createChannel({ logger });
+    const branches = new Map();
+    const sessionToBranch = new Map();
+
+    base.setSender({
+        send(data) {
+            const branchId = data?.to ? sessionToBranch.get(data.to) : null;
+
+            if (branchId && branches.has(branchId)) {
+                return branches.get(branchId).lobbyChan.send(data);
+            }
+
+            for (const branch of branches.values()) {
+                branch.lobbyChan.send(data);
+            }
+        },
+    });
+
+    function add(branchId, { lobbyChan, gameChan = null, close = null }) {
+        branches.set(branchId, { lobbyChan, gameChan, close });
+
+        lobbyChan.setCallback((data) => {
+            if (data?.from) {
+                sessionToBranch.set(data.from, branchId);
+            }
+            return base.call(data);
+        });
+    }
+
+    function remove(branchId) {
+        const branch = branches.get(branchId);
+        if (!branch) {
+            return;
+        }
+
+        branch.lobbyChan.setCallback(null);
+        branch.close?.();
+        branches.delete(branchId);
+
+        for (const [sessionId, bId] of sessionToBranch.entries()) {
+            if (bId === branchId) {
+                sessionToBranch.delete(sessionId);
+            }
+        }
+    }
+
+    function getBranchBySession(sessionId) {
+        const branchId = sessionToBranch.get(sessionId);
+        return branchId ? { branchId, ...branches.get(branchId) } : null;
+    }
+
+    return {
+        ...base,
+        add,
+        remove,
+        getBranchBySession,
+    };
+}
+
+
 export function pipe(left, right) {
     left.setSender(right);
     right.setCallback((data) => left.call(data));

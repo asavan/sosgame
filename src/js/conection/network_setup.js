@@ -1,5 +1,5 @@
 import { netObj, random, delayReject, delay } from "netutils";
-import { createChannel, pipe, fromTransport, createSplitter } from "./channel.js";
+import { createChannel, pipe, fromTransport, createSplitter, createRoutedSplitter } from "./channel.js";
 import { withAddressing, withServerFilter, withIdempotency } from "./channel_adapters.js";
 import { jsonSocketChan } from "./websocket_chan.js";
 import { bindWebRtc } from "./webrtc.js";
@@ -9,8 +9,8 @@ function createRtcLobbyBranchName(peerId) {
     return `rtc-${peerId}`;
 }
 
-function createRtcGameBranchName(playerId, peerId) {
-    return `rtc-${playerId}-${peerId}`;
+function createRtcGameBranchName(playerId, sessionId) {
+    return `rtc-${playerId}-${sessionId}`;
 }
 
 function createGameChannel(gameSplitter, logger) {
@@ -26,16 +26,17 @@ function createGameChannel(gameSplitter, logger) {
 
 function initServerNetwork({ window, document, settings, myId, qrHandle, mainChan, logger }) {
     const sessionId = random.makeId(8, Math.random);
-    const lobbySplitter = createSplitter(logger);
+    const lobbyChan = createRoutedSplitter(logger);
     const gameSplitter = createSplitter(logger);
-    const pendingPeers = new Map();
-    const rtcPlayers = new Set();
     let hasActiveOfflineSlots = false;
 
     const onPeerConnected = (peerId, rtcTransport) => {
         const peerChan = fromTransport(rtcTransport, logger);
-        pendingPeers.set(peerId, peerChan);
-        lobbySplitter.add(createRtcLobbyBranchName(peerId), peerChan.channel("lobby"));
+        lobbyChan.add(createRtcLobbyBranchName(peerId), {
+            lobbyChan: peerChan.channel("lobby"),
+            gameChan: peerChan,
+            close: () => peerChan.close?.(),
+        });
     };
 
     const syncOnlineQr = () => {
@@ -58,7 +59,17 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
             logger,
             onPeerConnected,
         });
-        lobbySplitter.add("ws", withAddressing(mainChan.channel("lobby"), myId, logger));
+
+        const wsLobbyChan = withAddressing(createChannel({ logger }), myId, logger);
+        pipe(wsLobbyChan, mainChan.channel("lobby"));
+
+        const wsGameChan = withAddressing(createChannel({ logger }), myId, logger);
+        pipe(wsGameChan, mainChan.channel("game"));
+
+        lobbyChan.add("ws", {
+            lobbyChan: wsLobbyChan,
+            gameChan: wsGameChan,
+        });
     }
 
     const offlineSlot = createOfflineSlotManager({
@@ -82,30 +93,23 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
     syncOnlineQr();
 
     return {
-        lobbySplitter,
+        lobbyChan,
         gameChan: createGameChannel(gameSplitter, logger),
-        acceptPlayer(playerId) {
-            if (pendingPeers.size === 0) {
+        promoteToGame(peerSessionId, playerId) {
+            const branch = lobbyChan.getBranchBySession(peerSessionId);
+            if (!branch?.gameChan) {
                 return;
             }
 
-            for (const [peerId, peerChan] of pendingPeers.entries()) {
-                gameSplitter.add(createRtcGameBranchName(playerId, peerId), peerChan);
-                pendingPeers.delete(peerId);
-            }
-            rtcPlayers.add(playerId);
+            const gameBranchName = branch.branchId === "ws"
+                ? "ws"
+                : createRtcGameBranchName(playerId, peerSessionId);
+            gameSplitter.add(gameBranchName, branch.gameChan);
         },
-        finalizeLobbyPlayers(playerIds) {
-            const hasNonRtcPlayers = playerIds.some((id) => id !== myId && !rtcPlayers.has(id));
-            if (mainChan && hasNonRtcPlayers) {
-                gameSplitter.add("ws", withAddressing(mainChan.channel("game"), myId, logger));
-            }
-        },
-        rejectExcessPeers() {
-            for (const [peerId, peerChan] of pendingPeers.entries()) {
-                lobbySplitter.remove(createRtcLobbyBranchName(peerId));
-                peerChan.close?.();
-                pendingPeers.delete(peerId);
+        dropFromLobby(peerSessionId) {
+            const branch = lobbyChan.getBranchBySession(peerSessionId);
+            if (branch && branch.branchId !== "ws") {
+                lobbyChan.remove(branch.branchId);
             }
         },
         offlineSlot: {
@@ -190,19 +194,21 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         await waitRtcHeadStart();
     }
 
+    const clientSessionId = random.makeId(8, Math.random);
     const lobbySplitter = createSplitter(logger);
     const peerChan = getPeerChan();
     if (peerChan) {
         lobbySplitter.add(createRtcLobbyBranchName("server"), peerChan.channel("lobby"));
     }
     if (hasMainChan && shouldKeepWs()) {
-        lobbySplitter.add("ws", withAddressing(mainChan.channel("lobby"), myId, logger));
+        lobbySplitter.add("ws", mainChan.channel("lobby"));
     }
 
-    const handshakeChan = createChannel({ logger });
+    const handshakeChan = withAddressing(createChannel({ logger }), clientSessionId, logger);
+    const unpipeLobby = pipe(handshakeChan, lobbySplitter);
 
     const detachLobby = () => {
-        pipe(createChannel(), lobbySplitter);
+        unpipeLobby();
         lobbySplitter.remove(createRtcLobbyBranchName("server"));
         lobbySplitter.remove("ws");
     };
@@ -213,8 +219,7 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
     });
 
-    pipe(handshakeChan, lobbySplitter, logger);
-    handshakeChan.send({ join: { from: myId } });
+    handshakeChan.send({ join: { from: myId, sessionId: clientSessionId } });
 
     let initData;
     try {
@@ -230,7 +235,9 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
 
     if (hasMainChan) {
         if (shouldKeepWs()) {
-            gameSplitter.add("ws", withServerFilter(mainChan.channel("game"), initData.serverId, logger));
+            const wsGameChan = withServerFilter(createChannel({ logger }), initData.serverId, logger);
+            pipe(wsGameChan, mainChan.channel("game"));
+            gameSplitter.add("ws", wsGameChan);
         } else {
             mainChan.close?.();
         }

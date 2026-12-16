@@ -39,16 +39,33 @@ export function bufferedChannel(target, maxBufferSize = 100) {
 }
 
 export function withAddressing(target, myId, logger = console) {
+    const check = (data) => {
+        if (data.to !== myId) {
+            logger.log(`[withAddressing] Ignored packet (to=${data.to}, expected=${myId})`);
+            return false;
+        }
+        return true;
+    };
+
     return {
         ...target,
 
         call(data, ordered) {
-            if (data.to !== myId) {
-                logger.log(`[withAddressing] Ignored packet (to=${data.to}, expected=${myId})`);
+            if (!check(data)) {
                 return;
             }
-            logger.log(`[withAddressing] Accepted packet for ${myId}`);
             return target.call(data, ordered);
+        },
+
+        setCallback(cb) {
+            return target.setCallback(
+                cb && ((data) => {
+                    if (!check(data)) {
+                        return;
+                    }
+                    return cb(data);
+                }),
+            );
         },
 
         send(data) {
