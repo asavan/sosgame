@@ -96,6 +96,26 @@ export function createSplitter(logger = console, initialChannels = {}) {
         remove,
     };
 }
+function restrictTransportChannel(ch) {
+    const throwListenError = (method) => {
+        throw new Error(
+            `Cannot call .${method}() directly on a transport channel. ` +
+            `Create a channel via createChannel(), apply wrappers, and connect via pipe(chan, transportChan).`
+        );
+    };
+
+    return {
+        ...ch,
+        on: () => throwListenError("on"),
+        waitOnce: () => throwListenError("waitOnce"),
+        pipe: () => {
+            throw new Error("Cannot call pipe() on a transport channel. Use pipe(leftChan, transportChan) instead.");
+        },
+        setSender: () => {
+            throw new Error("Cannot call setSender() on a transport channel.");
+        },
+    };
+}
 
 export function fromTransport(transport) {
     const ch = createChannel();
@@ -109,7 +129,11 @@ export function fromTransport(transport) {
     const unsubKey = transport.on("message", (data) => ch.call(data));
 
     return {
-        ...ch,
+        ...restrictTransportChannel(ch),
+
+        channel(name, opts) {
+            return restrictTransportChannel(ch.channel(name, opts));
+        },
 
         ready() {
             return transport.ready ? transport.ready() : Promise.resolve();
@@ -129,15 +153,7 @@ export function fromTransport(transport) {
                     transport.unsubscribe?.("close", closeKey);
                 }
             };
-        },
-
-        pipe() {
-            throw new Error("Cannot call pipe() on a transport channel.");
-        },
-
-        setSender() {
-            throw new Error("Cannot call setSender() on a transport channel.");
-        },
+        }
     };
 }
 

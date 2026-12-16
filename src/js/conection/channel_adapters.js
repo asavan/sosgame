@@ -57,17 +57,6 @@ export function withAddressing(target, myId, logger = console) {
             return target.call(data, ordered);
         },
 
-        setCallback(cb) {
-            return target.setCallback(
-                cb && ((data) => {
-                    if (!check(data)) {
-                        return;
-                    }
-                    return cb(data);
-                }),
-            );
-        },
-
         send(data) {
             return target.send({ ...data, from: myId });
         },
