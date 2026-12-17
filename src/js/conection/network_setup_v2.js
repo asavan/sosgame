@@ -1,6 +1,6 @@
 import { netObj, random, delay } from "netutils";
 import { createChannel, pipe, fromTransport } from "./channel.js";
-import { withAddressing, withServerFilter, withRecipient } from "./channel_adapters.js";
+import { withAddressing, withRecipient } from "./channel_adapters.js";
 import { createPeerPool } from "./peer_pool.js";
 import { bindWebRtc } from "./webrtc.js";
 import { createOfflineSlotManager, startOfflineClient } from "./offline.js";
@@ -241,8 +241,6 @@ async function initClientNetwork(
             pipe(wsLobbyChan, wsLobbyTarget);
 
             wsGameChan = createChannel({ logger });
-            pipe(wsGameChan, mainChan.channel("game"));
-
             peers.addShared("ws", createWsBridge(wsLobbyChan, wsGameChan, logger));
         } else {
             mainChan.close?.();
@@ -253,14 +251,8 @@ async function initClientNetwork(
         peers,
         clientSessionId,
         serverPeerId,
-        bindGameServer(serverId) {
-            if (wsGameChan && mainChan) {
-                const filteredGameChan = withServerFilter(createChannel({ logger }), serverId, logger);
-                pipe(filteredGameChan, mainChan.channel("game"));
-                wsGameChan.setSender({ send: (data) => filteredGameChan.send(data) });
-                filteredGameChan.setCallback((data) => wsGameChan.call(data));
-            }
-        },
+        wsGameChan,
+        mainChan
     };
 }
 

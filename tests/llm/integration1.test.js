@@ -5,7 +5,7 @@ import { delay } from "netutils";
 
 import gameFunction from "../../src/js/game.js";
 import baseSettings from "../../src/js/settings.js";
-import gameMode from "../../src/js/mode/test_auto4.js";
+import gameMode from "../../src/js/mode/test_auto3.js";
 import * as fakeTransports from "../../src/js/conection/fake_transports.js";
 
 test("simple integration", async () => {

@@ -1,6 +1,6 @@
 import { lobby as lobbyFunc, random } from "netutils";
 import { createChannel, pipe } from "./channel.js";
-import { withIdempotency, withRecipient } from "./channel_adapters.js";
+import { withIdempotency, withRecipient, withServerFilter } from "./channel_adapters.js";
 import { createIndexedChannel } from "./indexed_channel.js";
 
 function createOrderedGameChannel(targetChannel, logger) {
@@ -107,7 +107,11 @@ export async function joinClientLobby({
 
     const initData = await initDataPromise;
 
-    network.bindGameServer?.(initData.serverId);
+    if (network.wsGameChan && network.mainChan) {
+        logger.log("pipe game chan");
+        pipe(withServerFilter(network.wsGameChan, initData.serverId, logger),
+            network.mainChan.channel("game"));
+    }
 
     const indexedGame = createIndexedChannel(network.peers.channel("game"), logger);
     const serverPeerId = network.serverPeerId ?? "server";
