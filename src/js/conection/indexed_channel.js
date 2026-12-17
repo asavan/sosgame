@@ -1,5 +1,6 @@
 export function createIndexedChannel(poolChannel, logger = console) {
-    const indexToSession = new Map();
+    // playerIndex -> Set<sessionId>
+    const indexToSessions = new Map();
 
     const channel = {
         ...poolChannel,
@@ -10,22 +11,33 @@ export function createIndexedChannel(poolChannel, logger = console) {
             }
 
             if (data.to !== undefined) {
-                const sessionId = indexToSession.get(data.to);
-                if (!sessionId) {
-                    logger.log(`[IndexedChannel] DROP to=${data.to}: no active session`);
+                const sessions = indexToSessions.get(data.to);
+                if (!sessions || sessions.size === 0) {
+                    logger.log(`[IndexedChannel] DROP to=${data.to}: no active sessions`);
                     return;
                 }
-                return poolChannel.send({...data, to: sessionId});
+                for (const sessionId of sessions) {
+                    poolChannel.send({ ...data, to: sessionId });
+                }
+                return;
             }
 
             if (data.except !== undefined) {
-                const sessionId = indexToSession.get(data.except);
-                if (!sessionId) {
-                    const rest = {...data};
+                const excludedSessions = indexToSessions.get(data.except);
+                if (!excludedSessions || excludedSessions.size === 0) {
+                    const rest = { ...data };
                     delete rest.except;
                     return poolChannel.send(rest);
                 }
-                return poolChannel.send({...data, except: sessionId});
+                // Если исключаем игрока с несколькими каналами, отправляем в каждую неисключённую сессию
+                for (const [playerIndex, sessions] of indexToSessions.entries()) {
+                    if (playerIndex !== data.except) {
+                        for (const sessionId of sessions) {
+                            poolChannel.send({ ...data, to: sessionId });
+                        }
+                    }
+                }
+                return;
             }
 
             return poolChannel.send(data);
@@ -35,13 +47,17 @@ export function createIndexedChannel(poolChannel, logger = console) {
     return {
         channel,
         bind(playerIndex, sessionId) {
-            const prev = indexToSession.get(playerIndex);
-            indexToSession.set(playerIndex, sessionId);
-            return prev ?? null;
+            if (!indexToSessions.has(playerIndex)) {
+                indexToSessions.set(playerIndex, new Set());
+            }
+            indexToSessions.get(playerIndex).add(sessionId);
         },
-        unbind(playerIndex) {
-            indexToSession.delete(playerIndex);
+        unbindSession(sessionId) {
+            for (const [playerIndex, sessions] of indexToSessions.entries()) {
+                if (sessions.delete(sessionId) && sessions.size === 0) {
+                    indexToSessions.delete(playerIndex);
+                }
+            }
         },
     };
 }
-

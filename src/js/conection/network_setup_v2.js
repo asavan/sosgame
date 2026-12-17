@@ -14,6 +14,25 @@ function rejectOnAbort(signal) {
     });
 }
 
+function createWsBridge(lobbyChan, gameChan, logger) {
+    const wsRootChan = createChannel({ logger });
+    lobbyChan.setCallback((data) => wsRootChan.call({ lobby: data }));
+    gameChan.setCallback((data) => wsRootChan.call({ game: data }));
+
+    wsRootChan.setSender({
+        send(data) {
+            if (data?.lobby !== undefined) {
+                return lobbyChan.send(data.lobby);
+            }
+            if (data?.game !== undefined) {
+                return gameChan.send(data.game);
+            }
+        },
+    });
+
+    return wsRootChan;
+}
+
 function initServerNetwork({ window, document, settings, myId, qrHandle, mainChan, createDataChannelV2, logger }) {
     const sessionId = random.makeId(8, Math.random);
     const peers = createPeerPool(logger);
@@ -58,11 +77,7 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
         const wsGameChan = withAddressing(createChannel({ logger }), myId, logger);
         pipe(wsGameChan, mainChan.channel("game"));
 
-        const wsRootChan = createChannel({ logger });
-        pipe(wsRootChan.channel("lobby"), wsLobbyChan);
-        pipe(wsRootChan.channel("game"), wsGameChan);
-
-        peers.addShared("ws", wsRootChan);
+        peers.addShared("ws", createWsBridge(wsLobbyChan, wsGameChan, logger));
     }
 
     const offlineSlot = createOfflineSlotManager({
@@ -97,13 +112,9 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
 }
 
 async function connectOnlineClient({
-    mainChan,
-    settings,
-    createDataChannelV2,
-    logger,
-    signal = null,
-    onWsConnected = null
-}) {
+    mainChan, settings, createDataChannelV2,
+    logger, signal = null,
+    onWsConnected = null }) {
     if (!mainChan) {
         throw new Error("NO_MAIN_CHAN_FOR_CLIENT");
     }
@@ -140,6 +151,7 @@ async function connectOnlineClient({
     rtcReadyPromise.catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
 
     return {
+        clientSessionId: sessionId,
         getPeerChan: () => peerChan,
         getServerSessionId: () => serverSessionId,
         waitRtcHeadStart: () => Promise.race([rtcReadyPromise.catch(() => {}), delay(500)]),
@@ -171,6 +183,7 @@ async function initClientNetwork(
             const peerChan = fromTransport(rtcTransport, logger);
             return {
                 hasMainChan: false,
+                clientSessionId: random.makeId(8, Math.random),
                 getPeerChan: () => peerChan,
                 getServerSessionId: () => null,
                 waitRtcHeadStart: () => Promise.resolve(),
@@ -195,7 +208,8 @@ async function initClientNetwork(
 
     signal?.throwIfAborted();
 
-    const { hasMainChan, getPeerChan, getServerSessionId, waitRtcHeadStart, shouldKeepWs } = connection;
+    const { hasMainChan, clientSessionId, getPeerChan,
+        getServerSessionId, waitRtcHeadStart, shouldKeepWs } = connection;
 
     if (hasMainChan) {
         await waitRtcHeadStart();
@@ -216,18 +230,20 @@ async function initClientNetwork(
         });
     }
 
+    let wsGameChan = null;
+
     if (hasMainChan) {
         if (shouldKeepWs()) {
-            const wsRootChan = createChannel({ logger });
-
-            const wsLobbyBranch = getServerSessionId?.()
+            const wsLobbyChan = createChannel({ logger });
+            const wsLobbyTarget = getServerSessionId?.()
                 ? withRecipient(mainChan.channel("lobby"), getServerSessionId())
                 : mainChan.channel("lobby");
-            pipe(wsRootChan.channel("lobby"), wsLobbyBranch);
+            pipe(wsLobbyChan, wsLobbyTarget);
 
-            pipe(wsRootChan.channel("game"), mainChan.channel("game"));
+            wsGameChan = createChannel({ logger });
+            pipe(wsGameChan, mainChan.channel("game"));
 
-            peers.addShared("ws", wsRootChan);
+            peers.addShared("ws", createWsBridge(wsLobbyChan, wsGameChan, logger));
         } else {
             mainChan.close?.();
         }
@@ -235,12 +251,14 @@ async function initClientNetwork(
 
     return {
         peers,
+        clientSessionId,
         serverPeerId,
         bindGameServer(serverId) {
-            if (peers.hasPeer("ws") && mainChan) {
-                const wsGameChan = withServerFilter(createChannel({ logger }), serverId, logger);
-                pipe(wsGameChan, mainChan.channel("game"));
-                pipe(peers.channel("game"), wsGameChan);
+            if (wsGameChan && mainChan) {
+                const filteredGameChan = withServerFilter(createChannel({ logger }), serverId, logger);
+                pipe(filteredGameChan, mainChan.channel("game"));
+                wsGameChan.setSender({ send: (data) => filteredGameChan.send(data) });
+                filteredGameChan.setCallback((data) => wsGameChan.call(data));
             }
         },
     };

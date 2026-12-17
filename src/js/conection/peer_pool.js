@@ -6,14 +6,40 @@ export function createPeerPool(logger = console) {
     const sharedBranches = new Map();
     const sharedPeers = new Map();
     const namedChannels = new Map();
+    const removeListeners = new Set();
 
     const rootListener = createChannel({ logger });
+
+    function notifyPeerRemoved(peerSessionId) {
+        for (const fn of removeListeners) {
+            fn(peerSessionId);
+        }
+    }
+
+    // Прокидывает from = senderSessionId на уровень подканала ("lobby" / "game"), не меняя содержимое событий внутри
+    function dispatchIncoming(senderSessionId, data) {
+        if (!data || typeof data !== "object" || !senderSessionId) {
+            return rootListener.call(data);
+        }
+
+        const withSender = {};
+        for (const [channelName, channelData] of Object.entries(data)) {
+            if (channelName === "from") {
+                continue;
+            }
+            withSender[channelName] =
+                channelData && typeof channelData === "object"
+                    ? { ...channelData, from: senderSessionId }
+                    : channelData;
+        }
+        return rootListener.call(withSender);
+    }
 
     function add(peerSessionId, channel, { close = null } = {}) {
         if (directPeers.has(peerSessionId)) {
             remove(peerSessionId);
         }
-        channel.setCallback((data) => rootListener.call(data));
+        channel.setCallback((data) => dispatchIncoming(peerSessionId, data));
         directPeers.set(peerSessionId, { channel, close });
         logger.log(`[PeerPool] Added direct peer: ${peerSessionId}`);
     }
@@ -23,10 +49,12 @@ export function createPeerPool(logger = console) {
             removeShared(branchId);
         }
         channel.setCallback((data) => {
-            if (data?.from) {
-                sharedPeers.set(data.from, branchId);
+            const firstPayload = data && typeof data === "object" ? Object.values(data)[0] : null;
+            const senderSession = data?.from ?? firstPayload?.from;
+            if (senderSession) {
+                sharedPeers.set(senderSession, branchId);
             }
-            return rootListener.call(data);
+            return dispatchIncoming(senderSession, data);
         });
         sharedBranches.set(branchId, { channel, close });
         logger.log(`[PeerPool] Added shared branch: ${branchId}`);
@@ -39,10 +67,12 @@ export function createPeerPool(logger = console) {
             direct.close?.();
             directPeers.delete(peerSessionId);
             logger.log(`[PeerPool] Removed direct peer: ${peerSessionId}`);
+            notifyPeerRemoved(peerSessionId);
             return;
         }
         if (sharedPeers.delete(peerSessionId)) {
             logger.log(`[PeerPool] Removed shared peer: ${peerSessionId}`);
+            notifyPeerRemoved(peerSessionId);
         }
     }
 
@@ -51,23 +81,25 @@ export function createPeerPool(logger = console) {
         if (!entry) {
             return;
         }
+
         entry.channel.setCallback?.(null);
         entry.close?.();
         sharedBranches.delete(branchId);
-        for (const [peerSessionId, bId] of sharedPeers.entries()) {
+
+        for (const [peerSessionId, bId] of [...sharedPeers.entries()]) {
             if (bId === branchId) {
                 sharedPeers.delete(peerSessionId);
+                notifyPeerRemoved(peerSessionId);
             }
         }
         logger.log(`[PeerPool] Removed shared branch: ${branchId}`);
     }
 
     function sendPacket(name, payload) {
-        // 1. Адресная отправка одному пиру (to: sessionId)
         if (payload && typeof payload === "object" && payload.to !== undefined) {
             const targetSessionId = payload.to;
-            const { to, ...cleanPayload } = payload;
-            logger.log("Drop to " + to);
+            const cleanPayload = { ...payload };
+            delete cleanPayload.to;
 
             const direct = directPeers.get(targetSessionId);
             if (direct) {
@@ -84,11 +116,11 @@ export function createPeerPool(logger = console) {
             return;
         }
 
-        // 2. Отправка всем, кроме одного (except: sessionId)
         if (payload && typeof payload === "object" && payload.except !== undefined) {
             const excludedSessionId = payload.except;
-            const { except, ...cleanPayload } = payload;
-            logger.log("Drop except " + except);
+            const cleanPayload = { ...payload };
+            delete cleanPayload.except;
+
             for (const [peerSessionId, { channel }] of directPeers.entries()) {
                 if (peerSessionId !== excludedSessionId) {
                     channel.send({ [name]: cleanPayload });
@@ -104,7 +136,6 @@ export function createPeerPool(logger = console) {
             return;
         }
 
-        // 3. Широковещательная отправка всем
         for (const { channel } of directPeers.values()) {
             channel.send({ [name]: payload });
         }
@@ -132,6 +163,9 @@ export function createPeerPool(logger = console) {
         remove,
         removeShared,
         channel,
+        onPeerRemoved(fn) {
+            removeListeners.add(fn);
+        },
         hasPeer: (peerSessionId) => directPeers.has(peerSessionId) || sharedPeers.has(peerSessionId),
         clear() {
             for (const peerSessionId of [...directPeers.keys()]) {

@@ -1,5 +1,5 @@
 import actionsFunc from "../actions.js";
-import { addServerBtns, loggerFunc, netObj, showGameView, addButton, createDataChannelV2 } from "netutils";
+import { addServerBtns, loggerFunc, netObj, showGameView, addButton, createDataChannelV2, delayReject } from "netutils";
 import presenterObj from "../presenter.js";
 import { qrHandler } from "../views/manual-qr.js";
 import { bindGameChannelToActionFunc } from "../conection/bindings.js";
@@ -63,12 +63,11 @@ export default async function gameMode(
         return game;
     }
 
-    // Роль клиента: сначала входим в лобби, получаем initData и обёрнутый gameChan
-    const { initData, gameChan } = await joinClientLobby({
-        myId,
-        network,
-        logger,
-    });
+    const timeout = settings.wsTimeout ?? 2000;
+    const { initData, gameChan } = await Promise.race([
+        joinClientLobby({ myId, network, logger }),
+        delayReject(timeout),
+    ]);
 
     const presenter = presenterObj.presenterFunc(initData.presenter, settings);
     const game = gameFunction(window, document, settings, presenter);
