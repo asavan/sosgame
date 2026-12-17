@@ -80,10 +80,18 @@ export function startServerLobby({
 export async function joinClientLobby({
     myId,
     network,
+    signal = null,
     logger = console,
 }) {
+    signal?.throwIfAborted();
+
     const clientSessionId = network.clientSessionId;
     const poolLobbyChan = network.peers.channel("lobby");
+
+    const cleanup = () => {
+        poolLobbyChan.on("gameinit", null);
+        poolLobbyChan.on("lobbyoverflow", null);
+    };
 
     poolLobbyChan.on("lobbyoverflow", (data) => {
         if (data?.to && data.to !== clientSessionId) {
@@ -92,13 +100,26 @@ export async function joinClientLobby({
         logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
     });
 
-    const initDataPromise = new Promise((resolve) => {
+    const initDataPromise = new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            cleanup();
+            return reject(signal.reason);
+        }
+
+        signal?.addEventListener(
+            "abort",
+            () => {
+                cleanup();
+                reject(signal.reason);
+            },
+            { once: true },
+        );
+
         poolLobbyChan.on("gameinit", (data) => {
             if (data?.to && data.to !== clientSessionId) {
                 return;
             }
-            poolLobbyChan.on("gameinit", null);
-            poolLobbyChan.on("lobbyoverflow", null);
+            cleanup();
             resolve(data);
         });
     });
@@ -106,11 +127,14 @@ export async function joinClientLobby({
     poolLobbyChan.send({ join: { playerId: myId }, from: clientSessionId });
 
     const initData = await initDataPromise;
+    signal?.throwIfAborted();
 
     if (network.wsGameChan && network.mainChan) {
-        logger.log("pipe game chan");
-        pipe(withServerFilter(network.wsGameChan, initData.serverId, logger),
-            network.mainChan.channel("game"));
+        const filteredGameChan = withServerFilter(createChannel({ logger }), initData.serverId, logger);
+        pipe(filteredGameChan, network.mainChan.channel("game"));
+        pipe(network.wsGameChan, filteredGameChan);
+    } else if (network.shouldCloseMainChan) {
+        network.mainChan?.close?.();
     }
 
     const indexedGame = createIndexedChannel(network.peers.channel("game"), logger);
