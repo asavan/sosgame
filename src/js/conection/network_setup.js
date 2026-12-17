@@ -23,7 +23,8 @@ function createGameChannel(gameSplitter, logger) {
     return chan;
 }
 
-function initServerNetwork({ window, document, settings, myId, qrHandle, mainChan, logger, createDataChannelV2 }) {
+function initServerNetwork(
+    { window, document, settings, myId, qrHandle, mainChan, logger, createDataChannelV2 }) {
     const sessionId = random.makeId(8, Math.random);
     const lobbyChan = createRoutedSplitter(logger);
     const gameSplitter = createSplitter(logger);
@@ -138,8 +139,14 @@ function rejectOnAbort(signal) {
     });
 }
 
-async function connectOnlineClient({ mainChan, settings, createDataChannelV2,
-                                       logger, signal = null, onWsConnected = null }) {
+async function connectOnlineClient({
+    mainChan,
+    settings,
+    createDataChannelV2,
+    logger,
+    signal = null,
+    onWsConnected = null
+}) {
     if (!mainChan) {
         throw new Error("NO_MAIN_CHAN_FOR_CLIENT");
     }
