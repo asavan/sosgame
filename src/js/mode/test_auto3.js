@@ -9,12 +9,17 @@ import { startServerLobby, joinClientLobby } from "../conection/lobby_manager_v2
 
 function rejectOnAbort(signal) {
     return new Promise((_, reject) => {
-        if (signal.aborted) return reject(signal.reason);
+        if (signal.aborted) {
+            return reject(signal.reason);
+        }
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
 }
 
-function startAsServer({ window, document, settings, myId, qrHandle, mainChan, createDataChannelV2, gameFunction, logger }) {
+function startAsServer({
+    window, document, settings,
+    myId, qrHandle, mainChan,
+    createDataChannelV2, gameFunction, logger }) {
     const network = initServerNetwork({
         window,
         document,
@@ -44,7 +49,8 @@ function startAsServer({ window, document, settings, myId, qrHandle, mainChan, c
             qrHandle.reset();
             bindGameChannelToActionFunc(game, gameChan, actionsFunc);
             showGameView(document);
-            game.nextRound();
+            presenter.resetRound();
+            game.redraw();
         },
     });
 
