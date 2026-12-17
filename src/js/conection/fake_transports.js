@@ -1,6 +1,13 @@
-import { delay } from "netutils";
+// import { delay } from "netutils";
 import { createChannel } from "./channel.js";
 import { asSerializedTransport, withSerialization } from "./transport_adapters.js";
+
+function unreffedDelay(ms) {
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        timer.unref?.();
+    });
+}
 
 function toEventTransport(baseTransport, onCloseCallback = null) {
     const listeners = new Map();
@@ -65,7 +72,7 @@ function createFakeWsHub() {
 
         // Ловим исходящие от клиента данные и рассылаем всем остальным в шине
         hubSide.setCallback(async (data) => {
-            await delay(0);
+            await unreffedDelay(0);
             for (const peer of clients) {
                 if (peer !== clientEntry) {
                     peer.hubSide.send(data);
@@ -75,7 +82,7 @@ function createFakeWsHub() {
 
         const readyPromise = (async () => {
             if (connectDelayMs > 0) {
-                await delay(connectDelayMs);
+                await unreffedDelay(connectDelayMs);
             }
             if (shouldFail) {
                 throw new Error("FAKE_WS_CONNECT_FAILED");
@@ -111,14 +118,14 @@ function createFakeRtcEndpoint(
 
         async createOffer() {
             if (offerDelayMs > 0) {
-                await delay(offerDelayMs);
+                await unreffedDelay(offerDelayMs);
             }
             return { type: "offer", sdp: "fake-offer" };
         },
 
         async processOffer() {
             if (answerDelayMs > 0) {
-                await delay(answerDelayMs);
+                await unreffedDelay(answerDelayMs);
             }
             return { type: "answer", sdp: "fake-answer" };
         },
@@ -149,7 +156,7 @@ export function createFakeRtcPair(opts = {}) {
             if (!isConnected) {
                 throw new Error("FAKE_RTC_NOT_READY: Attempted to send before ready()");
             }
-            await delay(0);
+            await unreffedDelay(0);
             return transport.send(data);
         },
         setCallback: (cb) => transport.setCallback(cb),
@@ -174,7 +181,7 @@ export function createFakeRtcPair(opts = {}) {
 
     const onConnected = () => {
         if (opts.readyDelayMs > 0) {
-            delay(opts.readyDelayMs).then(connectChannels);
+            unreffedDelay(opts.readyDelayMs).then(connectChannels);
         } else {
             connectChannels();
         }
