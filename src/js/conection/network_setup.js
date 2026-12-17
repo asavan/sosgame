@@ -170,7 +170,8 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, create
     };
 }
 
-async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan, logger, createDataChannelV2 }, cleanup = []) {
+async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan,
+    logger, createDataChannelV2 }, cleanup = []) {
     let connection;
     if (settings.webrtc) {
         const offlineClient = startOfflineClient({
