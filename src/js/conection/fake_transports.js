@@ -47,27 +47,28 @@ function createFakeWsHub() {
     const clients = new Set();
 
     function connect({ connectDelayMs = 0, shouldFail = false } = {}) {
-        const outChan = createChannel();
-        const inChan = createChannel();
+        const chan = createChannel();
+        const hubSide = asSerializedTransport(chan);
 
-        const serializedOut = asSerializedTransport(outChan);
         const eventTransport = toEventTransport(
             {
-                send: (data) => serializedOut.send(data),
-                setCallback: (cb) => asSerializedTransport(inChan).setCallback(cb),
+                send: (data) => withSerialization(chan).send(data),
+                setCallback: (cb) => chan.setCallback(cb),
             },
             () => {
                 clients.delete(clientEntry);
+                hubSide.setCallback(null);
             },
         );
 
-        const clientEntry = { inChan, eventTransport };
+        const clientEntry = { hubSide, eventTransport };
 
-        outChan.setCallback(async (data) => {
+        // Ловим исходящие от клиента данные и рассылаем всем остальным в шине
+        hubSide.setCallback(async (data) => {
             await delay(0);
             for (const peer of clients) {
                 if (peer !== clientEntry) {
-                    peer.inChan.send(data);
+                    peer.hubSide.send(data);
                 }
             }
         });
@@ -93,7 +94,6 @@ function createFakeWsHub() {
         clear: () => clients.clear(),
     };
 }
-
 
 function createFakeRtcEndpoint(
     transport,
