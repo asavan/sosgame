@@ -8,34 +8,21 @@ import { jsonSocketChan } from "../conection/websocket_chan.js";
 import { startServerLobby, joinClientLobby } from "../conection/lobby_manager_v2.js";
 import { runWithRoleFallback } from "./auto_runner.js";
 
-function startAsServer({
-    window, document, settings,
-    myId, qrHandle, mainChan,
-    createDataChannelV2,
-    gameFunction, logger }) {
-    const network = initServerNetwork({
-        window,
-        document,
-        settings,
-        myId,
-        qrHandle,
-        mainChan,
-        createDataChannelV2,
-        logger,
-    });
+function startAsServer(context) {
+    const { window, document, settings, qrHandle, gameFunction } = context;
+    const network = initServerNetwork(context);
 
     const presenter = presenterObj.presenterFunc(presenterObj.defaultPresenter(settings), settings);
     const game = gameFunction(window, document, settings, presenter);
 
     addServerBtns(window, document, settings);
-    const inviteBtn = addButton(window, document, "🎙️", "invite-offline-peer", network.offlineSlot.openSlot);
+    const inviteBtn = addButton(window, document, "🎙️", "invite-offline-peer",
+        network.offlineSlot.openSlot);
 
     const { gameChan } = startServerLobby({
-        settings,
-        myId,
+        ...context,
         network,
         presenter,
-        logger,
         onLobbyFilled: () => {
             inviteBtn.remove();
             network.offlineSlot.cancelAll();
@@ -54,16 +41,11 @@ function startAsServer({
     return game;
 }
 
-async function startAsClient({
-    window, document, settings,
-    myId, qrHandle, mainChan, createDataChannelV2,
-    gameFunction, logger }, signal) {
-    const network = await initClientNetwork(
-        { window, document, settings, qrHandle, mainChan, createDataChannelV2, logger },
-        signal,
-    );
-
-    const { initData, gameChan } = await joinClientLobby({ myId, network, signal, logger });
+async function startAsClient(context, signal) {
+    const { window, document, settings, gameFunction } = context;
+    const network = await initClientNetwork(context, signal);
+    const { initData, gameChan } =
+        await joinClientLobby({ ...context, network, signal });
 
     const presenter = presenterObj.presenterFunc(initData.presenter, settings);
     const game = gameFunction(window, document, settings, presenter);
@@ -98,7 +80,7 @@ export default function gameMode(
         logger,
     });
 
-    const sharedContext = {
+    const context = {
         window,
         document,
         settings,
@@ -113,8 +95,8 @@ export default function gameMode(
     return runWithRoleFallback({
         mode: settings.mode ?? "auto",
         timeout: settings.wsTimeout ?? 2000,
-        tryClient: (signal) => startAsClient(sharedContext, signal),
-        runServer: () => startAsServer(sharedContext),
+        tryClient: (signal) => startAsClient(context, signal),
+        runServer: () => startAsServer(context),
         logger,
     });
 }
