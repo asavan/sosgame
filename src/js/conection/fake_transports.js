@@ -1,6 +1,6 @@
 import { delay } from "netutils";
 import { createChannel } from "./channel.js";
-import { asSerializedTransport } from "./transport_adapters.js";
+import { asSerializedTransport, withSerialization } from "./transport_adapters.js";
 
 function toEventTransport(baseTransport, onCloseCallback = null) {
     const listeners = new Map();
@@ -125,26 +125,35 @@ function createFakeRtcEndpoint(
 }
 
 export function createFakeRtcPair(opts = {}) {
-    const serverOut = createChannel();
-    const serverIn = createChannel();
-    const clientOut = createChannel();
-    const clientIn = createChannel();
+    const bridgeChan = createChannel();
 
-    const makeEndpointTransport = (outChan, inChan) => {
-        const serializedOut = asSerializedTransport(outChan);
-        return toEventTransport(
-            {
-                send: (data) => serializedOut.send(data),
-                setCallback: (cb) => asSerializedTransport(inChan).setCallback(cb),
-            },
-            () => {
-                outChan.setCallback(null);
-            },
-        );
+    // Конец А работает со стандартной стороной канала (send / setCallback)
+    const endA = {
+        send: (data) => withSerialization(bridgeChan).send(data),
+        setCallback: (cb) => bridgeChan.setCallback(cb),
     };
 
-    const serverTransport = makeEndpointTransport(serverOut, serverIn);
-    const clientTransport = makeEndpointTransport(clientOut, clientIn);
+    // Конец Б работает с развёрнутой стороной (asSerializedTransport: send -> call, setCallback -> setSender)
+    const endB = asSerializedTransport(bridgeChan);
+
+    let isConnected = false;
+    const guardConnected = (transport) => ({
+        send: async (data) => {
+            if (!isConnected) {
+                throw new Error("FAKE_RTC_NOT_READY: Attempted to send before ready()");
+            }
+            await delay(0);
+            return transport.send(data);
+        },
+        setCallback: (cb) => transport.setCallback(cb),
+    });
+
+    const serverTransport = toEventTransport(guardConnected(endA), () => {
+        isConnected = false;
+    });
+    const clientTransport = toEventTransport(guardConnected(endB), () => {
+        isConnected = false;
+    });
 
     let resolveReady;
     const readyPromise = new Promise((resolve) => {
@@ -152,14 +161,7 @@ export function createFakeRtcPair(opts = {}) {
     });
 
     const connectChannels = () => {
-        serverOut.setCallback(async (data) => {
-            await delay(0);
-            clientIn.send(data);
-        });
-        clientOut.setCallback(async (data) => {
-            await delay(0);
-            serverIn.send(data);
-        });
+        isConnected = true;
         resolveReady();
     };
 
