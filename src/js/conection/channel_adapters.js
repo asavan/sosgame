@@ -130,6 +130,15 @@ export function withRecipient(target, to) {
     };
 }
 
+export function withExcept(target, except) {
+    return {
+        ...target,
+        send(data) {
+            return target.send({ ...data, except });
+        },
+    };
+}
+
 export async function withTempChannel(splitter, name, channel, fn) {
     splitter.add(name, channel);
     try {

@@ -1,12 +1,19 @@
 import actionsFunc from "../actions.js";
-import { addServerBtns, loggerFunc, netObj, showGameView, addButton } from "netutils";
+import { addServerBtns, loggerFunc, netObj, showGameView, addButton, createDataChannelV2 } from "netutils";
 import presenterObj from "../presenter.js";
 import { qrHandler } from "../views/manual-qr.js";
 import { bindGameChannelToActionFunc } from "../conection/bindings.js";
-import { initGameNetwork } from "../conection/network_setup.js";
-import { startServerLobby } from "./lobby_manager.js";
+import { initGameNetwork } from "../conection/network_setup_v2.js";
+import { jsonSocketChan } from "../conection/websocket_chan.js";
+import { startServerLobby, joinClientLobby } from "../conection/lobby_manager_v2.js";
 
-export default async function gameMode(window, document, settings, gameFunction) {
+export default async function gameMode(
+    window,
+    document,
+    settings,
+    gameFunction,
+    transports = { createDataChannelV2, jsonSocketChan },
+) {
     const logger = loggerFunc(document, settings, 5);
     const qrHandle = qrHandler(window, document);
     const myId = netObj.getMyId(window, settings, Math.random);
@@ -19,27 +26,19 @@ export default async function gameMode(window, document, settings, gameFunction)
         settings,
         myId,
         qrHandle,
+        createDataChannelV2: transports.createDataChannelV2,
+        jsonSocketChan: transports.jsonSocketChan,
         logger,
     });
 
-    const presenterData = network.initData
-        ? network.initData.presenter
-        : presenterObj.defaultPresenter(settings);
-
-    const presenter = presenterObj.presenterFunc(presenterData, settings);
-    const game = gameFunction(window, document, settings, presenter);
-
-    const startGame = () => {
-        bindGameChannelToActionFunc(game, network.gameChan, actionsFunc);
-        showGameView(document);
-    };
-
     if (network.role === "server") {
-        addServerBtns(window, document, settings);
-        const inviteBtn = addButton(window, document, "🎙️", "invite-offline-peer",
-            network.offlineSlot.openSlot);
+        const presenter = presenterObj.presenterFunc(presenterObj.defaultPresenter(settings), settings);
+        const game = gameFunction(window, document, settings, presenter);
 
-        startServerLobby({
+        addServerBtns(window, document, settings);
+        const inviteBtn = addButton(window, document, "🎙️", "invite-offline-peer", network.offlineSlot.openSlot);
+
+        const { gameChan } = startServerLobby({
             settings,
             myId,
             network,
@@ -49,21 +48,37 @@ export default async function gameMode(window, document, settings, gameFunction)
                 inviteBtn.remove();
                 network.offlineSlot.cancelAll();
                 qrHandle.reset();
-                startGame();
+                bindGameChannelToActionFunc(game, gameChan, actionsFunc);
+                showGameView(document);
                 game.nextRound();
             },
         });
-    } else {
-        startGame();
+
+        if (settings.fastRestart) {
+            game.on("winclosed", () => {
+                game.nextRound();
+            });
+        }
+
+        return game;
     }
+
+    // Роль клиента: сначала входим в лобби, получаем initData и обёрнутый gameChan
+    const { initData, gameChan } = await joinClientLobby({
+        myId,
+        network,
+        logger,
+    });
+
+    const presenter = presenterObj.presenterFunc(initData.presenter, settings);
+    const game = gameFunction(window, document, settings, presenter);
+
+    bindGameChannelToActionFunc(game, gameChan, actionsFunc);
+    showGameView(document);
 
     if (settings.fastRestart) {
         game.on("winclosed", () => {
-            if (network.role === "server") {
-                game.nextRound();
-            } else {
-                game.onNewRound();
-            }
+            game.onNewRound();
         });
     }
 
