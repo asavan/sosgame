@@ -32,7 +32,7 @@ export default async function starter(window, document) {
     adjustMode(changed, settings, window.location.search);
     const mainLogger = loggerFunc(document, settings);
     const appC = appConnector(window, settings, mainLogger);
-    mainLogger.log("Choosen mode " + settings.mode);
+    mainLogger.log("Choosen mode " + settings.mode, appC);
     let mode;
     if (settings.mode === "client") {
         mode = await import("./mode/client.js");
@@ -59,7 +59,7 @@ export default async function starter(window, document) {
     } else {
         assert(false, "Unsupported mode");
     }
-    mode.default(window, document, settings, gameFunction, appC).
+    mode.default(window, document, settings, gameFunction).
         catch((error) => {
             mainLogger.error(error);
         });

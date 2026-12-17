@@ -59,7 +59,8 @@ export default async function gameMode(
                 network.offlineSlot.cancelAll();
                 qrHandle.reset();
                 startGame();
-                game.nextRound();
+                presenter.resetRound();
+                game.redraw();
             },
         });
     } else {
