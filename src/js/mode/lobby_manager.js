@@ -20,7 +20,7 @@ export function startServerLobby({
         lobby.addClient(data.from, data.from);
 
         if (lobby.size() > settings.playerLimit) {
-            lobby.removeClient?.(data.from);
+            lobby.remove(data.from);
             logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${data.from}`);
             withRecipient(lobbyChan, data.sessionId).send({ lobbyoverflow: { serverId: myId } });
             network.dropFromLobby?.(data.sessionId);

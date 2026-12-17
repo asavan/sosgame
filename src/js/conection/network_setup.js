@@ -1,7 +1,6 @@
 import { netObj, random, delayReject, delay } from "netutils";
 import { createChannel, pipe, fromTransport, createSplitter, createRoutedSplitter } from "./channel.js";
-import { withAddressing, withServerFilter, withIdempotency } from "./channel_adapters.js";
-import { jsonSocketChan } from "./websocket_chan.js";
+import { withAddressing, withServerFilter, withIdempotency, withRecipient } from "./channel_adapters.js";
 import { bindWebRtc } from "./webrtc.js";
 import { createOfflineSlotManager, startOfflineClient } from "./offline.js";
 
@@ -24,7 +23,7 @@ function createGameChannel(gameSplitter, logger) {
     return chan;
 }
 
-function initServerNetwork({ window, document, settings, myId, qrHandle, mainChan, logger }) {
+function initServerNetwork({ window, document, settings, myId, qrHandle, mainChan, logger, createDataChannelV2 }) {
     const sessionId = random.makeId(8, Math.random);
     const lobbyChan = createRoutedSplitter(logger);
     const gameSplitter = createSplitter(logger);
@@ -64,9 +63,10 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
             sessionId,
             logger,
             onPeerConnected,
+            createDataChannelV2
         });
 
-        const wsLobbyChan = withAddressing(createChannel({ logger }), myId, logger);
+        const wsLobbyChan = withAddressing(createChannel({ logger }), sessionId, logger);
         pipe(wsLobbyChan, mainChan.channel("lobby"));
 
         const wsGameChan = withAddressing(createChannel({ logger }), myId, logger);
@@ -129,7 +129,7 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
     };
 }
 
-async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsConnected = null }) {
+async function connectOnlineClient({ mainChan, settings, logger, cleanup, createDataChannelV2, onWsConnected = null }) {
     if (!mainChan) {
         throw new Error("NO_MAIN_CHAN_FOR_CLIENT");
     }
@@ -144,6 +144,7 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsCo
     const rtc = bindWebRtc(networkChan, {
         sessionId,
         logger,
+        createDataChannelV2,
         onPeerConnected: (peerId, rtcTransport) => {
             peerChan = fromTransport(rtcTransport, logger);
             rtc.destroy();
@@ -152,17 +153,24 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, onWsCo
 
     cleanup.push(() => rtc.destroy());
 
-    const rtcReadyPromise = rtc.join().then((res) => res.ready());
+    let serverSessionId = null;
+    const rtcReadyPromise = rtc.join().then((res) => {
+        serverSessionId = res.serverId ?? null;
+        return res.ready();
+    });
+    const getServerSessionId = () => serverSessionId;
+
     rtcReadyPromise.catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
 
     return {
         getPeerChan: () => peerChan,
         waitRtcHeadStart: () => Promise.race([rtcReadyPromise.catch(() => {}), delay(500)]),
         shouldKeepWs: () => Boolean(settings.keepWsConnected) || !peerChan,
+        getServerSessionId
     };
 }
 
-async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan, logger }, cleanup = []) {
+async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan, logger, createDataChannelV2 }, cleanup = []) {
     let connection;
     if (settings.webrtc) {
         const offlineClient = startOfflineClient({
@@ -189,12 +197,13 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
             settings,
             logger,
             cleanup,
+            createDataChannelV2,
             onWsConnected: () => offlineClient.cancel(),
         }).then((res) => ({ ...res, hasMainChan: true }));
 
         connection = mainChan ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
     } else {
-        const res = await connectOnlineClient({ mainChan, settings, logger, cleanup });
+        const res = await connectOnlineClient({ mainChan, settings, logger, cleanup, createDataChannelV2 });
         connection = { ...res, hasMainChan: true };
     }
 
@@ -211,7 +220,11 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         lobbySplitter.add(createRtcLobbyBranchName("server"), peerChan.channel("lobby"));
     }
     if (hasMainChan && shouldKeepWs()) {
-        lobbySplitter.add("ws", mainChan.channel("lobby"));
+        const serverSessionId = connection.getServerSessionId?.();
+        const wsBranch = serverSessionId
+            ? withRecipient(mainChan.channel("lobby"), serverSessionId)
+            : mainChan.channel("lobby");
+        lobbySplitter.add("ws", wsBranch);
     }
 
     const handshakeChan = withAddressing(createChannel({ logger }), clientSessionId, logger);
@@ -265,12 +278,12 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
 }
 
 export async function initGameNetwork(params) {
-    const { window, settings, logger } = params;
+    const { window, settings, logger, jsonSocketChan, createDataChannelV2 } = params;
     const mode = settings.mode ?? "auto";
 
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
     const mainChan = socketUrl ? fromTransport(jsonSocketChan(socketUrl, logger), logger) : null;
-    const sharedParams = { ...params, mainChan };
+    const sharedParams = { ...params, mainChan, createDataChannelV2 };
 
     if (mode === "server") {
         return { role: "server", ...initServerNetwork(sharedParams) };

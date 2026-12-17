@@ -1,6 +1,6 @@
 import { pipe } from "./channel.js";
 import { withAddressing } from "./channel_adapters.js";
-import { createDataChannelV2, random } from "netutils";
+import { random } from "netutils";
 import { createMultiChannel } from "./miltichan.js";
 
 export function createSingleChannelStrategy(lobbyChan, myId, logger) {
@@ -58,7 +58,7 @@ export function createSupabaseRtcStrategy(openChannel, myId) {
 
 export function bindWebRtc(
     lobbyChan,
-    { sessionId, onPeerConnected, channelStrategy = null, logger = console },
+    { sessionId, onPeerConnected, createDataChannelV2, channelStrategy = null, logger = console },
 ) {
     const strategy = channelStrategy ?? createSingleChannelStrategy(lobbyChan, sessionId, logger);
     const signalingChan = strategy.signalingChan ?? lobbyChan;
