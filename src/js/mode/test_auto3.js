@@ -29,28 +29,32 @@ export default async function gameMode(window, document, settings, gameFunction)
     const presenter = presenterObj.presenterFunc(presenterData, settings);
     const game = gameFunction(window, document, settings, presenter);
 
+    const startGame = () => {
+        bindGameChannelToActionFunc(game, network.gameChan, actionsFunc);
+        showGameView(document);
+    };
+
     if (network.role === "server") {
         addServerBtns(window, document, settings);
         const inviteBtn = addButton(window, document, "🎙️", "invite-offline-peer",
             network.offlineSlot.openSlot);
 
         startServerLobby({
-            document,
             settings,
             myId,
             network,
             presenter,
-            game,
             logger,
             onLobbyFilled: () => {
                 inviteBtn.remove();
                 network.offlineSlot.cancelAll();
                 qrHandle.reset();
+                startGame();
+                game.nextRound();
             },
         });
     } else {
-        bindGameChannelToActionFunc(game, network.gameChan, actionsFunc);
-        showGameView(document);
+        startGame();
     }
 
     if (settings.fastRestart) {

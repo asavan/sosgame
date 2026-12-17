@@ -1,20 +1,15 @@
-import actionsFunc from "../actions.js";
-import { lobby as lobbyFunc, showGameView } from "netutils";
+import { lobby as lobbyFunc } from "netutils";
 import { createChannel, pipe } from "../conection/channel.js";
 import { withRecipient } from "../conection/channel_adapters.js";
-import { bindGameChannelToActionFunc } from "../conection/bindings.js";
 
 export function startServerLobby({
-    document,
     settings,
     myId,
     network,
     presenter,
-    game,
     onLobbyFilled = null,
     logger = console,
 }) {
-    const { gameChan } = network;
     const lobbyChan = createChannel({ logger });
 
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
@@ -38,11 +33,7 @@ export function startServerLobby({
         const serverInd = lobby.indById(myId);
 
         if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
-            bindGameChannelToActionFunc(game, gameChan, actionsFunc);
-            presenter.resetRound();
-            showGameView(document);
             onLobbyFilled?.();
-            game.redraw();
         }
 
         const initPayload = {
