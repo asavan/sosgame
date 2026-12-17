@@ -89,9 +89,16 @@ function createFakeWsHub() {
         };
     }
 
+    function clear() {
+        for (const peer of [...clients]) {
+            peer.eventTransport.close();
+        }
+        clients.clear();
+    }
+
     return {
         connect,
-        clear: () => clients.clear(),
+        clear,
     };
 }
 

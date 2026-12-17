@@ -1,4 +1,4 @@
-import { netObj, random, delayReject, delay } from "netutils";
+import { netObj, random, delay } from "netutils";
 import { createChannel, pipe, fromTransport, createSplitter, createRoutedSplitter } from "./channel.js";
 import { withAddressing, withServerFilter, withIdempotency, withRecipient } from "./channel_adapters.js";
 import { bindWebRtc } from "./webrtc.js";
@@ -129,12 +129,23 @@ function initServerNetwork({ window, document, settings, myId, qrHandle, mainCha
     };
 }
 
-async function connectOnlineClient({ mainChan, settings, logger, cleanup, createDataChannelV2, onWsConnected = null }) {
+function rejectOnAbort(signal) {
+    return new Promise((_, reject) => {
+        if (signal.aborted) {
+            return reject(signal.reason);
+        }
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+}
+
+async function connectOnlineClient({ mainChan, settings, createDataChannelV2,
+                                       logger, signal = null, onWsConnected = null }) {
     if (!mainChan) {
         throw new Error("NO_MAIN_CHAN_FOR_CLIENT");
     }
 
     await mainChan.ready();
+    signal?.throwIfAborted();
     onWsConnected?.();
 
     const sessionId = random.makeId(8, Math.random);
@@ -143,35 +154,41 @@ async function connectOnlineClient({ mainChan, settings, logger, cleanup, create
     const networkChan = mainChan.channel("network");
     const rtc = bindWebRtc(networkChan, {
         sessionId,
-        logger,
         createDataChannelV2,
+        logger,
         onPeerConnected: (peerId, rtcTransport) => {
+            if (signal?.aborted) {
+                rtcTransport.close?.();
+                return;
+            }
             peerChan = fromTransport(rtcTransport, logger);
             rtc.destroy();
         },
     });
 
-    cleanup.push(() => rtc.destroy());
+    signal?.addEventListener("abort", () => rtc.destroy(), { once: true });
 
     let serverSessionId = null;
     const rtcReadyPromise = rtc.join().then((res) => {
         serverSessionId = res.serverId ?? null;
         return res.ready();
     });
-    const getServerSessionId = () => serverSessionId;
-
     rtcReadyPromise.catch((err) => logger.error("WebRTC signaling failed, staying on WS:", err));
 
     return {
         getPeerChan: () => peerChan,
+        getServerSessionId: () => serverSessionId,
         waitRtcHeadStart: () => Promise.race([rtcReadyPromise.catch(() => {}), delay(500)]),
         shouldKeepWs: () => Boolean(settings.keepWsConnected) || !peerChan,
-        getServerSessionId
     };
 }
 
-async function initClientNetwork({ window, document, settings, myId, qrHandle, mainChan,
-    logger, createDataChannelV2 }, cleanup = []) {
+async function initClientNetwork(
+    { window, document, settings, myId, qrHandle, mainChan, createDataChannelV2, logger },
+    signal = null,
+) {
+    signal?.throwIfAborted();
+
     let connection;
     if (settings.webrtc) {
         const offlineClient = startOfflineClient({
@@ -180,14 +197,18 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
             offer: settings.webrtc,
             slotToken: settings.slot,
             qrHandle,
+            createDataChannelV2,
             logger,
         });
+
+        signal?.addEventListener("abort", () => offlineClient.cancel(), { once: true });
 
         const offlineFlow = offlineClient.ready().then((rtcTransport) => {
             const peerChan = fromTransport(rtcTransport, logger);
             return {
                 hasMainChan: false,
                 getPeerChan: () => peerChan,
+                getServerSessionId: () => null,
                 waitRtcHeadStart: () => Promise.resolve(),
                 shouldKeepWs: () => false,
             };
@@ -196,22 +217,25 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         const wsFlow = connectOnlineClient({
             mainChan,
             settings,
-            logger,
-            cleanup,
             createDataChannelV2,
+            logger,
+            signal,
             onWsConnected: () => offlineClient.cancel(),
         }).then((res) => ({ ...res, hasMainChan: true }));
 
         connection = mainChan ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
     } else {
-        const res = await connectOnlineClient({ mainChan, settings, logger, cleanup, createDataChannelV2 });
+        const res = await connectOnlineClient({ mainChan, settings, createDataChannelV2, logger, signal });
         connection = { ...res, hasMainChan: true };
     }
 
-    const { hasMainChan, getPeerChan, waitRtcHeadStart, shouldKeepWs } = connection;
+    signal?.throwIfAborted();
+
+    const { hasMainChan, getPeerChan, getServerSessionId, waitRtcHeadStart, shouldKeepWs } = connection;
 
     if (hasMainChan) {
         await waitRtcHeadStart();
+        signal?.throwIfAborted();
     }
 
     const clientSessionId = random.makeId(8, Math.random);
@@ -221,11 +245,11 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         lobbySplitter.add(createRtcLobbyBranchName("server"), peerChan.channel("lobby"));
     }
     if (hasMainChan && shouldKeepWs()) {
-        const serverSessionId = connection.getServerSessionId?.();
-        const wsBranch = serverSessionId
+        const serverSessionId = getServerSessionId?.();
+        const wsLobbyBranch = serverSessionId
             ? withRecipient(mainChan.channel("lobby"), serverSessionId)
             : mainChan.channel("lobby");
-        lobbySplitter.add("ws", wsBranch);
+        lobbySplitter.add("ws", wsLobbyBranch);
     }
 
     const handshakeChan = withAddressing(createChannel({ logger }), clientSessionId, logger);
@@ -237,7 +261,7 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
         lobbySplitter.remove("ws");
     };
 
-    cleanup.push(detachLobby);
+    signal?.addEventListener("abort", detachLobby, { once: true });
 
     handshakeChan.on("lobbyoverflow", (data) => {
         logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
@@ -251,6 +275,8 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
     } finally {
         detachLobby();
     }
+
+    signal?.throwIfAborted();
 
     const gameSplitter = createSplitter(logger);
     if (peerChan) {
@@ -279,7 +305,7 @@ async function initClientNetwork({ window, document, settings, myId, qrHandle, m
 }
 
 export async function initGameNetwork(params) {
-    const { window, settings, logger, jsonSocketChan, createDataChannelV2 } = params;
+    const { window, settings, jsonSocketChan, createDataChannelV2, logger } = params;
     const mode = settings.mode ?? "auto";
 
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
@@ -294,17 +320,16 @@ export async function initGameNetwork(params) {
         return { role: "client", ...(await initClientNetwork(sharedParams)) };
     }
 
-    const cleanup = [];
     const timeout = settings.wsTimeout ?? 2000;
+    const signal = AbortSignal.timeout(timeout);
 
     try {
         const clientNet = await Promise.race([
-            initClientNetwork(sharedParams, cleanup),
-            delayReject(timeout),
+            initClientNetwork(sharedParams, signal),
+            rejectOnAbort(signal),
         ]);
         return { role: "client", ...clientNet };
     } catch (err) {
-        cleanup.forEach((fn) => fn());
         logger.log(`Auto-connect as client failed (${err.message}), switching to server`);
         return { role: "server", ...initServerNetwork(sharedParams) };
     }
