@@ -1,7 +1,7 @@
 import { lobby as lobbyFunc, random } from "netutils";
 import { createChannel, pipe } from "./channel.js";
 import { withIdempotency, withRecipient, withServerFilter } from "./channel_adapters.js";
-import { createIndexedChannel } from "./indexed_channel.js";
+import { withIdMapping, createSessionRegistry } from "./indexed_channel.js";
 
 function createOrderedGameChannel(targetChannel, logger) {
     const chan = withIdempotency(
@@ -22,18 +22,20 @@ export function startServerLobby({
     onLobbyFilled = null,
     logger = console,
 }) {
-    const indexedLobby = createIndexedChannel(createChannel({ logger }), logger);
-    const serverLobbyProtocol = indexedLobby.channel;
-
-    const indexedGame = createIndexedChannel(network.peers.channel("game"), logger);
-
+    const sessions = createSessionRegistry();
     network.peers.onPeerRemoved((closedSessionId) => {
-        indexedLobby.unbindSession(closedSessionId);
-        indexedGame.unbindSession(closedSessionId);
+        sessions.unbindSession(closedSessionId);
     });
 
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
+
+    // Протокол лобби только прокидывает from = sessionId внутрь события join
+    const serverLobbyProtocol = withIdMapping(
+        createChannel({ logger }),
+        { passthroughUnknownTo: true },
+        logger,
+    );
 
     serverLobbyProtocol.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
@@ -53,8 +55,7 @@ export function startServerLobby({
         const joinedInd = lobby.indById(playerId);
         const serverInd = lobby.indById(myId);
 
-        indexedLobby.bind(joinedInd, peerSessionId);
-        indexedGame.bind(joinedInd, peerSessionId);
+        sessions.bind(playerId, peerSessionId);
 
         if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
             onLobbyFilled?.();
@@ -67,14 +68,43 @@ export function startServerLobby({
             presenter: presenter.toJson(joinedInd),
         };
 
-        withRecipient(serverLobbyProtocol, joinedInd).send({ gameinit: initPayload });
+        withRecipient(serverLobbyProtocol, peerSessionId).send({ gameinit: initPayload });
     });
 
     const unpipeLobby = pipe(serverLobbyProtocol, network.peers.channel("lobby"), logger);
 
+    // Слой 1: sessionId <-> playerId
+    const playerGameChan = withIdMapping(
+        network.peers.channel("game"),
+        {
+            toLowIds: (playerId) => sessions.getSessions(playerId),
+            toHiId: (sessionId) => sessions.getPlayer(sessionId),
+        },
+        logger,
+    );
+
+    // Слой 2: playerId <-> playerIndex
+    const indexedGameChan = withIdMapping(
+        playerGameChan,
+        {
+            toLowIds: (playerIndex) => {
+                const id = lobby.idByInd(playerIndex);
+                return id !== undefined ? [id] : [];
+            },
+            toHiId: (playerId) => {
+                try {
+                    return lobby.indById(playerId);
+                } catch {
+                    return undefined;
+                }
+            },
+        },
+        logger,
+    );
+
     return {
         lobby,
-        gameChan: createOrderedGameChannel(indexedGame.channel, logger),
+        gameChan: createOrderedGameChannel(indexedGameChan, logger),
         stop: unpipeLobby,
     };
 }
@@ -111,12 +141,30 @@ export async function joinClientLobby({
         network.mainChan?.close?.();
     }
 
-    const indexedGame = createIndexedChannel(network.peers.channel("game"), logger);
     const serverPeerId = network.serverPeerId ?? "server";
-    indexedGame.bind(initData.serverInd, serverPeerId);
+
+    // Слой 1: sessionId <-> playerId
+    const playerGameChan = withIdMapping(
+        network.peers.channel("game"),
+        {
+            toLowIds: (playerId) => (playerId === initData.serverId ? [serverPeerId] : []),
+            toHiId: (sessionId) => (sessionId === serverPeerId ? initData.serverId : undefined),
+        },
+        logger,
+    );
+
+    // Слой 2: playerId <-> playerIndex
+    const indexedGameChan = withIdMapping(
+        playerGameChan,
+        {
+            toLowIds: (playerIndex) => (playerIndex === initData.serverInd ? [initData.serverId] : []),
+            toHiId: (playerId) => (playerId === initData.serverId ? initData.serverInd : undefined),
+        },
+        logger,
+    );
 
     return {
         initData,
-        gameChan: createOrderedGameChannel(indexedGame.channel, logger),
+        gameChan: createOrderedGameChannel(indexedGameChan, logger),
     };
 }
