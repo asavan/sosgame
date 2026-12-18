@@ -1,32 +1,42 @@
-export function createIndexedChannel(poolChannel, logger = console) {
+export function createIndexedChannel(baseChannel, logger = console) {
     // playerIndex -> Set<sessionId>
     const indexToSessions = new Map();
     // sessionId -> playerIndex
     const sessionToIndex = new Map();
 
-    function enrichWithSender(data) {
-        if (!data || typeof data !== "object" || data.from === undefined) {
-            return data;
+    function resolveSender(rawFrom) {
+        if (rawFrom === undefined) {
+            return undefined;
         }
-        const senderId = sessionToIndex.has(data.from) ? sessionToIndex.get(data.from) : data.from;
-        const result = {};
-        for (const [key, val] of Object.entries(data)) {
-            if (key === "from") {
-                continue;
-            }
-            result[key] = val && typeof val === "object" ? { ...val, from: senderId } : val;
-        }
-        return result;
+        return sessionToIndex.has(rawFrom) ? sessionToIndex.get(rawFrom) : rawFrom;
     }
 
     const channel = {
-        ...poolChannel,
+        ...baseChannel,
 
-        setCallback(cb) {
+        on(type, cb) {
             if (!cb) {
-                return poolChannel.setCallback(null);
+                return baseChannel.on(type, cb);
             }
-            return poolChannel.setCallback((data) => cb(enrichWithSender(data)));
+            return baseChannel.on(type, (eventData) => {
+                const senderId = resolveSender(eventData.from);
+                return cb(senderId !== undefined ? { ...eventData, from: senderId } : eventData);
+            });
+        },
+
+        call(data) {
+            if (data.from !== undefined) {
+                const senderId = resolveSender(data.from);
+                for (const key of Object.keys(data)) {
+                    if (key !== "from" && key !== "to" && key !== "except" && key !== "idempotency") {
+                        return baseChannel.call({
+                            ...data,
+                            [key]: { ...data[key], from: senderId },
+                        });
+                    }
+                }
+            }
+            return baseChannel.call(data);
         },
 
         send(data) {
@@ -34,10 +44,10 @@ export function createIndexedChannel(poolChannel, logger = console) {
                 const sessions = indexToSessions.get(data.to);
                 if (!sessions || sessions.size === 0) {
                     logger.log(`[IndexedChannel] Forwarding raw recipient to=${data.to}`);
-                    return poolChannel.send(data);
+                    return baseChannel.send(data);
                 }
                 for (const sessionId of sessions) {
-                    poolChannel.send({ ...data, to: sessionId });
+                    baseChannel.send({ ...data, to: sessionId });
                 }
                 return;
             }
@@ -47,19 +57,19 @@ export function createIndexedChannel(poolChannel, logger = console) {
                 if (!excludedSessions || excludedSessions.size === 0) {
                     const rest = { ...data };
                     delete rest.except;
-                    return poolChannel.send(rest);
+                    return baseChannel.send(rest);
                 }
                 for (const [playerIndex, sessions] of indexToSessions.entries()) {
                     if (playerIndex !== data.except) {
                         for (const sessionId of sessions) {
-                            poolChannel.send({ ...data, to: sessionId });
+                            baseChannel.send({ ...data, to: sessionId });
                         }
                     }
                 }
                 return;
             }
 
-            return poolChannel.send(data);
+            return baseChannel.send(data);
         },
     };
 

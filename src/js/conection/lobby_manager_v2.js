@@ -22,7 +22,9 @@ export function startServerLobby({
     onLobbyFilled = null,
     logger = console,
 }) {
-    const indexedLobby = createIndexedChannel(network.peers.channel("lobby"), logger);
+    const indexedLobby = createIndexedChannel(createChannel({ logger }), logger);
+    const serverLobbyProtocol = indexedLobby.channel;
+
     const indexedGame = createIndexedChannel(network.peers.channel("game"), logger);
 
     network.peers.onPeerRemoved((closedSessionId) => {
@@ -33,7 +35,6 @@ export function startServerLobby({
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
 
-    const serverLobbyProtocol = createChannel({ logger });
     serverLobbyProtocol.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
         const peerSessionId = data.from;
@@ -69,7 +70,7 @@ export function startServerLobby({
         withRecipient(serverLobbyProtocol, joinedInd).send({ gameinit: initPayload });
     });
 
-    const unpipeLobby = pipe(serverLobbyProtocol, indexedLobby.channel, logger);
+    const unpipeLobby = pipe(serverLobbyProtocol, network.peers.channel("lobby"), logger);
 
     return {
         lobby,
@@ -105,8 +106,7 @@ export async function joinClientLobby({
     signal?.throwIfAborted();
 
     if (network.wsGameChan && network.mainChan) {
-        pipe(withServerFilter(network.wsGameChan, initData.serverId, logger),
-            network.mainChan.channel("game"));
+        pipe(withServerFilter(network.wsGameChan, initData.serverId, logger), network.mainChan.channel("game"));
     } else if (network.shouldCloseMainChan) {
         network.mainChan?.close?.();
     }
