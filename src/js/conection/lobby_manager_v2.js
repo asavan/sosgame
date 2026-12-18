@@ -14,10 +14,10 @@ function createOrderedGameChannel(targetChannel, logger) {
     return chan;
 }
 
-function wrapPeersWithLobby(peers, sessions, lobby, logger) {
-    // Слой 1 над пулом: sessionId <-> playerId
-    const playerPeers = withIdMapping(
-        peers,
+function wrapChannelWithLobby(rawChannel, sessions, lobby, logger) {
+    // Слой 1: sessionId <-> playerId
+    const playerChan = withIdMapping(
+        rawChannel,
         {
             toLowIds: (playerId) => sessions.getSessions(playerId),
             toHiId: (sessionId) => sessions.getPlayer(sessionId),
@@ -25,9 +25,9 @@ function wrapPeersWithLobby(peers, sessions, lobby, logger) {
         logger,
     );
 
-    // Слой 2 над пулом игроков: playerId <-> playerIndex
-    const indexedPeers = withIdMapping(
-        playerPeers,
+    // Слой 2: playerId <-> playerIndex
+    const indexedChan = withIdMapping(
+        playerChan,
         {
             toLowIds: (playerIndex) => {
                 const id = lobby.idByInd(playerIndex);
@@ -44,7 +44,7 @@ function wrapPeersWithLobby(peers, sessions, lobby, logger) {
         logger,
     );
 
-    return { playerPeers, indexedPeers };
+    return { playerChan, indexedChan };
 }
 
 export function startServerLobby({
@@ -63,49 +63,51 @@ export function startServerLobby({
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
 
-    const { playerPeers, indexedPeers } = wrapPeersWithLobby(network.peers, sessions, lobby, logger);
+    const { playerChan: lobbyChan } =
+        wrapChannelWithLobby(network.peers.channel("lobby"), sessions, lobby, logger);
+    const { indexedChan: gameTargetChan } =
+        wrapChannelWithLobby(network.peers.channel("game"), sessions, lobby, logger);
 
-    const serverLobbyProtocol = createChannel({ logger });
-    serverLobbyProtocol.on("join", (data) => {
-        logger.log("join " + JSON.stringify(data));
-        const peerSessionId = data.from;
-        const playerId = data.playerId;
+    const stopLobby = lobbyChan.bindHandlers({
+        join(data) {
+            logger.log("join " + JSON.stringify(data));
+            const peerSessionId = data.from;
+            const playerId = data.playerId;
 
-        lobby.addClient(playerId, playerId);
+            lobby.addClient(playerId, playerId);
 
-        if (lobby.size() > settings.playerLimit) {
-            lobby.removeClient?.(playerId);
-            logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${playerId}`);
-            withRecipient(serverLobbyProtocol, peerSessionId).send({ lobbyoverflow: { serverId: myId } });
-            network.peers.remove(peerSessionId);
-            return;
-        }
+            if (lobby.size() > settings.playerLimit) {
+                lobby.removeClient?.(playerId);
+                logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${playerId}`);
+                withRecipient(lobbyChan, peerSessionId).send({ lobbyoverflow: { serverId: myId } });
+                network.peers.remove(peerSessionId);
+                return;
+            }
 
-        const joinedInd = lobby.indById(playerId);
-        const serverInd = lobby.indById(myId);
+            const joinedInd = lobby.indById(playerId);
+            const serverInd = lobby.indById(myId);
 
-        sessions.bind(playerId, peerSessionId);
+            sessions.bind(playerId, peerSessionId);
 
-        if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
-            onLobbyFilled?.();
-        }
+            if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
+                onLobbyFilled?.();
+            }
 
-        const initPayload = {
-            serverId: myId,
-            joinedInd,
-            serverInd,
-            presenter: presenter.toJson(joinedInd),
-        };
+            const initPayload = {
+                serverId: myId,
+                joinedInd,
+                serverInd,
+                presenter: presenter.toJson(joinedInd),
+            };
 
-        withRecipient(serverLobbyProtocol, playerId).send({ gameinit: initPayload });
+            withRecipient(lobbyChan, playerId).send({ gameinit: initPayload });
+        },
     });
-
-    const unpipeLobby = pipe(serverLobbyProtocol, playerPeers.channel("lobby"), logger);
 
     return {
         lobby,
-        gameChan: createOrderedGameChannel(indexedPeers.channel("game"), logger),
-        stop: unpipeLobby,
+        gameChan: createOrderedGameChannel(gameTargetChan, logger),
+        stop: stopLobby,
     };
 }
 
@@ -122,20 +124,28 @@ export async function joinClientLobby({
         sessions.unbindSession(closedSessionId);
     });
 
-    const clientLobbyProtocol = createChannel({ logger });
-    clientLobbyProtocol.on("lobbyoverflow", (data) => {
-        logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
+    let resolveInit = null;
+    const initPromise = new Promise((resolve) => {
+        resolveInit = resolve;
     });
 
-    const unpipeLobby = pipe(clientLobbyProtocol, network.peers.channel("lobby"), logger);
-    signal?.addEventListener("abort", () => unpipeLobby(), { once: true });
+    const lobbyChan = withIdMapping(network.peers.channel("lobby"), {}, logger);
+    const stopLobby = lobbyChan.bindHandlers({
+        lobbyoverflow(data) {
+            logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
+        },
+        gameinit(data) {
+            resolveInit(data);
+        },
+    });
+    signal?.addEventListener("abort", () => stopLobby(), { once: true });
 
     let initData;
     try {
-        clientLobbyProtocol.send({ join: { playerId: myId } });
-        initData = await clientLobbyProtocol.waitOnce("gameinit");
+        lobbyChan.send({ join: { playerId: myId } });
+        initData = await initPromise;
     } finally {
-        unpipeLobby();
+        stopLobby();
     }
 
     signal?.throwIfAborted();
@@ -147,24 +157,25 @@ export async function joinClientLobby({
     const serverPeerId = network.serverPeerId ?? "server";
     sessions.bind(initData.serverId, serverPeerId);
 
-    const { indexedPeers } = wrapPeersWithLobby(network.peers, sessions, clientLobby, logger);
-
     if (network.wsGameChan && network.mainChan) {
-        const mappedMainChan = withIdMapping(
-            network.mainChan,
+        const mappedMainGameChan = withIdMapping(
+            network.mainChan.channel("game"),
             {
                 toLowIds: (sessionId) => (sessionId === serverPeerId ? [initData.serverId] : []),
                 toHiId: (serverPlayerId) => (serverPlayerId === initData.serverId ? serverPeerId : undefined),
             },
             logger,
         );
-        pipe(network.wsGameChan, withServerFilter(mappedMainChan.channel("game"), serverPeerId, logger));
+        pipe(network.wsGameChan, withServerFilter(mappedMainGameChan, serverPeerId, logger));
     } else if (network.shouldCloseMainChan) {
         network.mainChan?.close?.();
     }
 
+    const { indexedChan: gameTargetChan } =
+        wrapChannelWithLobby(network.peers.channel("game"), sessions, clientLobby, logger);
+
     return {
         initData,
-        gameChan: createOrderedGameChannel(indexedPeers.channel("game"), logger),
+        gameChan: createOrderedGameChannel(gameTargetChan, logger),
     };
 }

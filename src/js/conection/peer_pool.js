@@ -1,6 +1,16 @@
 import { createChannel } from "./channel.js";
 import { withRecipient } from "./channel_adapters.js";
 
+function toSessionSet(raw) {
+    if (raw instanceof Set) {
+        return raw;
+    }
+    if (Array.isArray(raw)) {
+        return new Set(raw);
+    }
+    return new Set([raw]);
+}
+
 export function createPeerPool(logger = console) {
     const directPeers = new Map();
     const sharedChannels = new Map();
@@ -29,7 +39,6 @@ export function createPeerPool(logger = console) {
         return namedChannels.get(name);
     }
 
-    // Контракт: data — объект вида { [channelName]: channelPayload }
     function dispatchDirect(peerSessionId, data) {
         const withSender = {};
         for (const [channelName, channelData] of Object.entries(data)) {
@@ -112,40 +121,51 @@ export function createPeerPool(logger = console) {
         const sharedBranches = sharedChannels.get(name);
 
         if (payload.to !== undefined) {
-            const targetSessionId = payload.to;
+            const targetSet = toSessionSet(payload.to);
             const cleanPayload = { ...payload };
             delete cleanPayload.to;
 
-            const direct = directPeers.get(targetSessionId);
-            if (direct) {
-                return direct.channel.send({ [name]: cleanPayload });
-            }
+            for (const targetSessionId of targetSet) {
+                const direct = directPeers.get(targetSessionId);
+                if (direct) {
+                    direct.channel.send({ [name]: cleanPayload });
+                    continue;
+                }
 
-            const sharedBranchId = sharedPeers.get(targetSessionId);
-            const shared = sharedBranchId ? sharedBranches?.get(sharedBranchId) : null;
-            if (shared) {
-                return withRecipient(shared.channel, targetSessionId).send(cleanPayload);
-            }
+                const sharedBranchId = sharedPeers.get(targetSessionId);
+                const shared = sharedBranchId ? sharedBranches?.get(sharedBranchId) : null;
+                if (shared) {
+                    withRecipient(shared.channel, targetSessionId).send(cleanPayload);
+                    continue;
+                }
 
-            logger.log(`[PeerPool] DROP unicast on "${name}": unknown session ${targetSessionId}`);
+                logger.log(`[PeerPool] DROP unicast on "${name}": unknown session ${targetSessionId}`);
+            }
             return;
         }
 
         if (payload.except !== undefined) {
-            const excludedSessionId = payload.except;
+            const excludedSet = toSessionSet(payload.except);
             const cleanPayload = { ...payload };
             delete cleanPayload.except;
 
             for (const [peerSessionId, { channel }] of directPeers.entries()) {
-                if (peerSessionId !== excludedSessionId) {
+                if (!excludedSet.has(peerSessionId)) {
                     channel.send({ [name]: cleanPayload });
                 }
             }
 
-            const excludedSharedBranch = sharedPeers.get(excludedSessionId);
+            const excludedSharedBranches = new Set();
+            for (const sessionId of excludedSet) {
+                const branch = sharedPeers.get(sessionId);
+                if (branch) {
+                    excludedSharedBranches.add(branch);
+                }
+            }
+
             if (sharedBranches) {
                 for (const [branchId, { channel }] of sharedBranches.entries()) {
-                    if (branchId !== excludedSharedBranch) {
+                    if (!excludedSharedBranches.has(branchId)) {
                         channel.send(cleanPayload);
                     }
                 }
