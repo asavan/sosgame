@@ -5,25 +5,6 @@ import { createPeerPool } from "./peer_pool.js";
 import { bindWebRtc } from "./webrtc.js";
 import { createOfflineSlotManager, startOfflineClient } from "./offline.js";
 
-function createWsBridge(lobbyChan, gameChan, logger) {
-    const wsRootChan = createChannel({ logger });
-    lobbyChan.setCallback((data) => wsRootChan.call({ lobby: data }));
-    gameChan.setCallback((data) => wsRootChan.call({ game: data }));
-
-    wsRootChan.setSender({
-        send(data) {
-            if (data?.lobby !== undefined) {
-                return lobbyChan.send(data.lobby);
-            }
-            if (data?.game !== undefined) {
-                return gameChan.send(data.game);
-            }
-        },
-    });
-
-    return wsRootChan;
-}
-
 export function createMainChannel({ window, settings, jsonSocketChan, logger }) {
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
     return socketUrl ? fromTransport(jsonSocketChan(socketUrl, logger), logger) : null;
@@ -74,7 +55,8 @@ export function initServerNetwork({ window, document, settings,
         const wsGameChan = withAddressing(createChannel({ logger }), myId, logger);
         pipe(wsGameChan, mainChan.channel("game"));
 
-        peers.addShared("ws", createWsBridge(wsLobbyChan, wsGameChan, logger));
+        peers.addSharedChannel("lobby", "ws", wsLobbyChan);
+        peers.addSharedChannel("game", "ws", wsGameChan);
     }
 
     const offlineSlot = createOfflineSlotManager({
@@ -207,8 +189,8 @@ export async function initClientNetwork(
 
     signal?.throwIfAborted();
 
-    const { hasMainChan, clientSessionId, getPeerChan,
-        getServerSessionId, waitRtcHeadStart, shouldKeepWs } = connection;
+    const { hasMainChan, clientSessionId, getPeerChan, getServerSessionId,
+        waitRtcHeadStart, shouldKeepWs } = connection;
 
     if (hasMainChan) {
         await waitRtcHeadStart();
@@ -232,14 +214,16 @@ export async function initClientNetwork(
     let wsGameChan = null;
 
     if (hasMainChan && shouldKeepWs()) {
-        const wsLobbyChan = createChannel({ logger });
+        const wsLobbyChan = withAddressing(createChannel({ logger }), clientSessionId, logger);
         const wsLobbyTarget = getServerSessionId?.()
             ? withRecipient(mainChan.channel("lobby"), getServerSessionId())
             : mainChan.channel("lobby");
         pipe(wsLobbyChan, wsLobbyTarget);
 
         wsGameChan = createChannel({ logger });
-        peers.addShared("ws", createWsBridge(wsLobbyChan, wsGameChan, logger));
+
+        peers.addSharedChannel("lobby", "ws", wsLobbyChan);
+        peers.addSharedChannel("game", "ws", wsGameChan);
     }
 
     signal?.addEventListener("abort", () => peers.clear(), { once: true });
