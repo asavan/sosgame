@@ -1,6 +1,4 @@
-export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = {}, logger = console) {
-    const handlers = new Map();
-
+export function withIdMapping(basePool, { toLowIds = null, toHiId = null } = {}, logger = console) {
     function mapIncomingSender(rawFrom) {
         if (rawFrom === undefined || !toHiId) {
             return rawFrom;
@@ -9,60 +7,74 @@ export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = 
         return mapped !== undefined ? mapped : rawFrom;
     }
 
+    function translateOutgoing(data) {
+        if (data.to !== undefined && toLowIds) {
+            const lowIds = [...(toLowIds(data.to) ?? [])];
+            if (lowIds.length === 0) {
+                logger.log(`[IdMapping] DROP to=${data.to}: no target mapping`);
+                return [];
+            }
+            return lowIds.map((lowId) => ({ ...data, to: lowId }));
+        }
+
+        if (data.except !== undefined && toLowIds) {
+            const excludedLowIds = [...(toLowIds(data.except) ?? [])];
+            if (excludedLowIds.length === 0) {
+                const rest = { ...data };
+                delete rest.except;
+                return [rest];
+            }
+            return excludedLowIds.map((lowId) => ({ ...data, except: lowId }));
+        }
+
+        return [data];
+    }
+
     return {
-        ...baseChannel,
+        ...basePool,
 
-        on(type, cb) {
-            if (!cb) {
-                handlers.delete(type);
-                return baseChannel.on(type, null);
-            }
-            handlers.set(type, cb);
-            return baseChannel.on(type, (eventData) => cb(eventData));
-        },
+        channel(name, options) {
+            const rawSub = basePool.channel(name, options);
 
-        call(data) {
-            const senderId = mapIncomingSender(data.from);
-            const nextData = senderId !== undefined ? { ...data, from: senderId } : data;
+            return {
+                ...rawSub,
 
-            if (senderId !== undefined) {
-                for (const [type, cb] of handlers.entries()) {
-                    if (nextData[type] !== undefined) {
-                        return cb({ ...nextData[type], from: senderId });
+                on(type, cb) {
+                    if (!cb) {
+                        return rawSub.on(type, null);
                     }
-                }
-            }
+                    return rawSub.on(type, (eventData) => {
+                        const senderId = mapIncomingSender(eventData.from);
+                        return cb(senderId !== undefined ? { ...eventData, from: senderId } : eventData);
+                    });
+                },
 
-            return baseChannel.call(nextData);
-        },
+                setCallback(cb) {
+                    if (!cb) {
+                        return rawSub.setCallback(null);
+                    }
+                    return rawSub.setCallback((data) => {
+                        const senderId = mapIncomingSender(data.from);
+                        if (senderId === undefined) {
+                            return cb(data);
+                        }
+                        const nextData = { ...data, from: senderId };
+                        for (const key of Object.keys(nextData)) {
+                            if (key !== "from" && key !== "to" && key !== "except" && key !== "idempotency") {
+                                nextData[key] = { ...nextData[key], from: senderId };
+                                break;
+                            }
+                        }
+                        return cb(nextData);
+                    });
+                },
 
-        send(data) {
-            if (data.to !== undefined && toLowIds) {
-                const lowIds = [...(toLowIds(data.to) ?? [])];
-                if (lowIds.length === 0) {
-                    logger.log(`[IdMapping] DROP to=${data.to}: no target mapping`);
-                    return;
-                }
-                for (const lowId of lowIds) {
-                    baseChannel.send({ ...data, to: lowId });
-                }
-                return;
-            }
-
-            if (data.except !== undefined && toLowIds) {
-                const excludedLowIds = [...(toLowIds(data.except) ?? [])];
-                if (excludedLowIds.length === 0) {
-                    const rest = { ...data };
-                    delete rest.except;
-                    return baseChannel.send(rest);
-                }
-                for (const lowId of excludedLowIds) {
-                    baseChannel.send({ ...data, except: lowId });
-                }
-                return;
-            }
-
-            return baseChannel.send(data);
+                send(subData) {
+                    for (const packet of translateOutgoing(subData)) {
+                        rawSub.send(packet);
+                    }
+                },
+            };
         },
     };
 }

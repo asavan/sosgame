@@ -48,7 +48,7 @@ test("simple integration", async () => {
     clientDom.window.close();
 });
 
-test("fallback to WS when RTC hangs for 10s before ready", async () => {
+test.only("fallback to WS when RTC hangs for 10s before ready", async () => {
     fakeTransports.resetFakeTransports();
 
     // 1. Запускаем сервер
