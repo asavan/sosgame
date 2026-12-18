@@ -22,7 +22,6 @@ export function startServerLobby({
     onLobbyFilled = null,
     logger = console,
 }) {
-    const poolLobbyChan = network.peers.channel("lobby");
     const indexedGame = createIndexedChannel(network.peers.channel("game"), logger);
 
     network.peers.onPeerRemoved((closedSessionId) => {
@@ -32,7 +31,9 @@ export function startServerLobby({
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
 
-    const handleJoin = (data) => {
+    // 1. Подготавливаем изолированный серверный протокол лобби
+    const serverLobbyProtocol = createChannel({ logger });
+    serverLobbyProtocol.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
         const peerSessionId = data.from;
         const playerId = data.playerId;
@@ -42,7 +43,7 @@ export function startServerLobby({
         if (lobby.size() > settings.playerLimit) {
             lobby.removeClient?.(playerId);
             logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${playerId}`);
-            withRecipient(poolLobbyChan, peerSessionId).send({ lobbyoverflow: { serverId: myId } });
+            withRecipient(serverLobbyProtocol, peerSessionId).send({ lobbyoverflow: { serverId: myId } });
             network.peers.remove(peerSessionId);
             return;
         }
@@ -63,17 +64,16 @@ export function startServerLobby({
             presenter: presenter.toJson(joinedInd),
         };
 
-        withRecipient(poolLobbyChan, peerSessionId).send({ gameinit: initPayload });
-    };
+        withRecipient(serverLobbyProtocol, peerSessionId).send({ gameinit: initPayload });
+    });
 
-    poolLobbyChan.on("join", handleJoin);
+    // 2. Подключаем протокол к сетевому каналу лобби одним pipe
+    const unpipeLobby = pipe(serverLobbyProtocol, network.peers.channel("lobby"), logger);
 
     return {
         lobby,
         gameChan: createOrderedGameChannel(indexedGame.channel, logger),
-        stop() {
-            poolLobbyChan.on("join", null);
-        },
+        stop: unpipeLobby,
     };
 }
 
@@ -85,54 +85,29 @@ export async function joinClientLobby({
 }) {
     signal?.throwIfAborted();
 
-    const clientSessionId = network.clientSessionId;
-    const poolLobbyChan = network.peers.channel("lobby");
-
-    const cleanup = () => {
-        poolLobbyChan.on("gameinit", null);
-        poolLobbyChan.on("lobbyoverflow", null);
-    };
-
-    poolLobbyChan.on("lobbyoverflow", (data) => {
-        if (data?.to && data.to !== clientSessionId) {
-            return;
-        }
+    // 1. Подготавливаем изолированный клиентский протокол лобби
+    const clientLobbyProtocol = createChannel({ logger });
+    clientLobbyProtocol.on("lobbyoverflow", (data) => {
         logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
     });
 
-    const initDataPromise = new Promise((resolve, reject) => {
-        if (signal?.aborted) {
-            cleanup();
-            return reject(signal.reason);
-        }
+    // 2. Подключаем протокол к сетевому каналу одним pipe и запоминаем функцию отписки
+    const unpipeLobby = pipe(clientLobbyProtocol, network.peers.channel("lobby"), logger);
+    signal?.addEventListener("abort", unpipeLobby, { once: true });
 
-        signal?.addEventListener(
-            "abort",
-            () => {
-                cleanup();
-                reject(signal.reason);
-            },
-            { once: true },
-        );
+    let initData;
+    try {
+        clientLobbyProtocol.send({ join: { playerId: myId } });
+        initData = await clientLobbyProtocol.waitOnce("gameinit");
+    } finally {
+        unpipeLobby();
+    }
 
-        poolLobbyChan.on("gameinit", (data) => {
-            if (data?.to && data.to !== clientSessionId) {
-                return;
-            }
-            cleanup();
-            resolve(data);
-        });
-    });
-
-    poolLobbyChan.send({ join: { playerId: myId }, from: clientSessionId });
-
-    const initData = await initDataPromise;
     signal?.throwIfAborted();
 
     if (network.wsGameChan && network.mainChan) {
-        const filteredGameChan = withServerFilter(createChannel({ logger }), initData.serverId, logger);
-        pipe(filteredGameChan, network.mainChan.channel("game"));
-        pipe(network.wsGameChan, filteredGameChan);
+        pipe(withServerFilter(network.wsGameChan, initData.serverId, logger),
+            network.mainChan.channel("game"));
     } else if (network.shouldCloseMainChan) {
         network.mainChan?.close?.();
     }
