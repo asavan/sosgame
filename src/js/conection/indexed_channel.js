@@ -1,5 +1,6 @@
-// Универсальный адаптер трансляции идентификаторов между нижним (lowId) и верхним (hiId) уровнями
-export function withIdMapping(baseChannel, { toLowIds, toHiId, passthroughUnknownTo = false }, logger = console) {
+export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = {}, logger = console) {
+    const handlers = new Map();
+
     function mapIncomingSender(rawFrom) {
         if (rawFrom === undefined || !toHiId) {
             return rawFrom;
@@ -13,36 +14,32 @@ export function withIdMapping(baseChannel, { toLowIds, toHiId, passthroughUnknow
 
         on(type, cb) {
             if (!cb) {
-                return baseChannel.on(type, cb);
+                handlers.delete(type);
+                return baseChannel.on(type, null);
             }
-            return baseChannel.on(type, (eventData) => {
-                const senderId = mapIncomingSender(eventData.from);
-                return cb(senderId !== undefined ? { ...eventData, from: senderId } : eventData);
-            });
+            handlers.set(type, cb);
+            return baseChannel.on(type, (eventData) => cb(eventData));
         },
 
         call(data) {
-            if (data.from !== undefined) {
-                const senderId = mapIncomingSender(data.from);
-                for (const key of Object.keys(data)) {
-                    if (key !== "from" && key !== "to" && key !== "except" && key !== "idempotency") {
-                        return baseChannel.call({
-                            ...data,
-                            [key]: { ...data[key], from: senderId },
-                        });
+            const senderId = mapIncomingSender(data.from);
+            const nextData = senderId !== undefined ? { ...data, from: senderId } : data;
+
+            if (senderId !== undefined) {
+                for (const [type, cb] of handlers.entries()) {
+                    if (nextData[type] !== undefined) {
+                        return cb({ ...nextData[type], from: senderId });
                     }
                 }
             }
-            return baseChannel.call(data);
+
+            return baseChannel.call(nextData);
         },
 
         send(data) {
-            if (data.to !== undefined) {
-                const lowIds = toLowIds ? [...(toLowIds(data.to) ?? [])] : [];
+            if (data.to !== undefined && toLowIds) {
+                const lowIds = [...(toLowIds(data.to) ?? [])];
                 if (lowIds.length === 0) {
-                    if (passthroughUnknownTo) {
-                        return baseChannel.send(data);
-                    }
                     logger.log(`[IdMapping] DROP to=${data.to}: no target mapping`);
                     return;
                 }
@@ -52,8 +49,8 @@ export function withIdMapping(baseChannel, { toLowIds, toHiId, passthroughUnknow
                 return;
             }
 
-            if (data.except !== undefined) {
-                const excludedLowIds = toLowIds ? [...(toLowIds(data.except) ?? [])] : [];
+            if (data.except !== undefined && toLowIds) {
+                const excludedLowIds = [...(toLowIds(data.except) ?? [])];
                 if (excludedLowIds.length === 0) {
                     const rest = { ...data };
                     delete rest.except;
@@ -70,7 +67,6 @@ export function withIdMapping(baseChannel, { toLowIds, toHiId, passthroughUnknow
     };
 }
 
-// Хранилище связей playerId <-> Set<sessionId> для нижнего слоя
 export function createSessionRegistry() {
     const playerToSessions = new Map();
     const sessionToPlayer = new Map();

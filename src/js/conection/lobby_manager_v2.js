@@ -30,12 +30,7 @@ export function startServerLobby({
     const lobby = lobbyFunc({}, presenter.getClientIndex(), myId);
     lobby.addClient(myId, myId);
 
-    // Протокол лобби только прокидывает from = sessionId внутрь события join
-    const serverLobbyProtocol = withIdMapping(
-        createChannel({ logger }),
-        { passthroughUnknownTo: true },
-        logger,
-    );
+    const serverLobbyProtocol = withIdMapping(createChannel({ logger }));
 
     serverLobbyProtocol.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
