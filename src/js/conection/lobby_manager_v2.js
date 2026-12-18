@@ -68,46 +68,48 @@ export function startServerLobby({
     const { indexedChan: gameTargetChan } =
         wrapChannelWithLobby(network.peers.channel("game"), sessions, lobby, logger);
 
-    const stopLobby = lobbyChan.bindHandlers({
-        join(data) {
-            logger.log("join " + JSON.stringify(data));
-            const peerSessionId = data.from;
-            const playerId = data.playerId;
+    const serverLobbyProtocol =
+        withIdMapping(createChannel({ logger }));
+    serverLobbyProtocol.on("join", (data) => {
+        logger.log("join " + JSON.stringify(data));
+        const peerSessionId = data.from;
+        const playerId = data.playerId;
 
-            lobby.addClient(playerId, playerId);
+        lobby.addClient(playerId, playerId);
 
-            if (lobby.size() > settings.playerLimit) {
-                lobby.removeClient?.(playerId);
-                logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${playerId}`);
-                withRecipient(lobbyChan, peerSessionId).send({ lobbyoverflow: { serverId: myId } });
-                network.peers.remove(peerSessionId);
-                return;
-            }
+        if (lobby.size() > settings.playerLimit) {
+            lobby.removeClient?.(playerId);
+            logger.log(`Lobby is full (${settings.playerLimit}), rejecting join from ${playerId}`);
+            withRecipient(serverLobbyProtocol, peerSessionId).send({ lobbyoverflow: { serverId: myId } });
+            network.peers.remove(peerSessionId);
+            return;
+        }
 
-            const joinedInd = lobby.indById(playerId);
-            const serverInd = lobby.indById(myId);
+        const joinedInd = lobby.indById(playerId);
+        const serverInd = lobby.indById(myId);
 
-            sessions.bind(playerId, peerSessionId);
+        sessions.bind(playerId, peerSessionId);
 
-            if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
-                onLobbyFilled?.();
-            }
+        if (lobby.size() === settings.playerLimit && presenter.isGameOver()) {
+            onLobbyFilled?.();
+        }
 
-            const initPayload = {
-                serverId: myId,
-                joinedInd,
-                serverInd,
-                presenter: presenter.toJson(joinedInd),
-            };
+        const initPayload = {
+            serverId: myId,
+            joinedInd,
+            serverInd,
+            presenter: presenter.toJson(joinedInd),
+        };
 
-            withRecipient(lobbyChan, playerId).send({ gameinit: initPayload });
-        },
+        withRecipient(serverLobbyProtocol, playerId).send({ gameinit: initPayload });
     });
+
+    const unpipeLobby = pipe(serverLobbyProtocol, lobbyChan, logger);
 
     return {
         lobby,
         gameChan: createOrderedGameChannel(gameTargetChan, logger),
-        stop: stopLobby,
+        stop: unpipeLobby,
     };
 }
 
@@ -124,28 +126,20 @@ export async function joinClientLobby({
         sessions.unbindSession(closedSessionId);
     });
 
-    let resolveInit = null;
-    const initPromise = new Promise((resolve) => {
-        resolveInit = resolve;
+    const clientLobbyProtocol = withIdMapping(createChannel({ logger }));
+    clientLobbyProtocol.on("lobbyoverflow", (data) => {
+        logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
     });
 
-    const lobbyChan = withIdMapping(network.peers.channel("lobby"), {}, logger);
-    const stopLobby = lobbyChan.bindHandlers({
-        lobbyoverflow(data) {
-            logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
-        },
-        gameinit(data) {
-            resolveInit(data);
-        },
-    });
-    signal?.addEventListener("abort", () => stopLobby(), { once: true });
+    const unpipeLobby = pipe(clientLobbyProtocol, network.peers.channel("lobby"), logger);
+    signal?.addEventListener("abort", () => unpipeLobby(), { once: true });
 
     let initData;
     try {
-        lobbyChan.send({ join: { playerId: myId } });
-        initData = await initPromise;
+        clientLobbyProtocol.send({ join: { playerId: myId } });
+        initData = await clientLobbyProtocol.waitOnce("gameinit");
     } finally {
-        stopLobby();
+        unpipeLobby();
     }
 
     signal?.throwIfAborted();

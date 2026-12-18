@@ -1,10 +1,20 @@
+import { createChannel } from "./channel.js";
+
 export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = {}, logger = console) {
-    function mapIncoming(data) {
-        if (data.from === undefined || !toHiId) {
-            return data;
+    let router = null;
+    const subscribedTypes = new Set();
+
+    function mapIncomingSender(rawFrom) {
+        if (rawFrom === undefined || !toHiId) {
+            return rawFrom;
         }
-        const mapped = toHiId(data.from);
-        return mapped !== undefined ? { ...data, from: mapped } : data;
+        const mapped = toHiId(rawFrom);
+        return mapped !== undefined ? mapped : rawFrom;
+    }
+
+    function mapIncoming(data) {
+        const senderId = mapIncomingSender(data.from);
+        return senderId !== undefined ? { ...data, from: senderId } : data;
     }
 
     function mapIdsToLow(rawIds) {
@@ -50,6 +60,22 @@ export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = 
         return data;
     }
 
+    function ensureRouter() {
+        if (!router) {
+            router = createChannel({ logger });
+            baseChannel.setCallback((data) => {
+                const senderId = mapIncomingSender(data.from);
+                for (const type of subscribedTypes) {
+                    if (data[type] !== undefined) {
+                        const payload = senderId !== undefined ? { ...data[type], from: senderId } : data[type];
+                        router.call({ [type]: payload });
+                    }
+                }
+            });
+        }
+        return router;
+    }
+
     const mappedChannel = {
         ...baseChannel,
 
@@ -58,10 +84,36 @@ export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = 
         },
 
         setCallback(cb) {
+            router = null;
+            subscribedTypes.clear();
             if (!cb) {
                 return baseChannel.setCallback(null);
             }
             return baseChannel.setCallback((data) => cb(mapIncoming(data)));
+        },
+
+        on(type, cb) {
+            const activeRouter = ensureRouter();
+            if (!cb) {
+                subscribedTypes.delete(type);
+                activeRouter.on(type, null);
+                if (subscribedTypes.size === 0) {
+                    baseChannel.setCallback(null);
+                    router = null;
+                }
+                return;
+            }
+            subscribedTypes.add(type);
+            return activeRouter.on(type, cb);
+        },
+
+        waitOnce(type) {
+            return new Promise((resolve) => {
+                mappedChannel.on(type, (data) => {
+                    mappedChannel.on(type, null);
+                    resolve(data);
+                });
+            });
         },
 
         send(data) {
@@ -69,19 +121,6 @@ export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = 
             if (nextPacket) {
                 baseChannel.send(nextPacket);
             }
-        },
-
-        bindHandlers(handlers) {
-            const entries = Object.entries(handlers);
-            mappedChannel.setCallback((data) => {
-                for (const [event, cb] of entries) {
-                    if (data[event] !== undefined) {
-                        const payload = data.from !== undefined ? { ...data[event], from: data.from } : data[event];
-                        return cb(payload);
-                    }
-                }
-            });
-            return () => mappedChannel.setCallback(null);
         },
     };
 
