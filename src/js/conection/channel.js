@@ -1,7 +1,8 @@
-import {createListener} from "./listner.js";
+import { createListener } from "./listner.js";
 
-export function createChannel({ ordered = false, _listener = null, _sender = null, logger } = {}) {
-    const listener = _listener || createListener(logger, ordered);
+export function createChannel({ ordered = false, _listener = null,
+    _sender = null, logger, transform = null } = {}) {
+    const listener = _listener || createListener(logger, ordered, transform);
     const subChannels = new Map();
     let sender = _sender;
 
@@ -21,7 +22,7 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
             return sender.send(data);
         },
 
-        channel(name, { ordered: subOrdered = false } = {}) {
+        channel(name, { ordered: subOrdered = false, transform: subTransform = null } = {}) {
             if (!subChannels.has(name)) {
                 const subChannel = createChannel({
                     ordered: subOrdered,
@@ -30,6 +31,8 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
                         (data) => logger.log(
                             `[Channel "${name}"] No real handler for: ` + JSON.stringify(data)),
                         subOrdered,
+                        logger,
+                        subTransform,
                     ),
                     _sender: { send: (data) => ch.send({ [name]: data }) },
                     logger,
@@ -37,13 +40,6 @@ export function createChannel({ ordered = false, _listener = null, _sender = nul
                 subChannels.set(name, subChannel);
             }
             return subChannels.get(name);
-        },
-        pipe(right) {
-            if (sender && sender !== right) {
-                sender.setCallback?.(null);
-            }
-            setSender(right);
-            right.setCallback((data) => ch.call(data));
         },
     };
 
@@ -68,9 +64,11 @@ export function createSplitter(logger = console, initialChannels = {}) {
 
         logger.log(`[Splitter] Added branch: ${name}`);
         channels.set(name, ch);
-        ch.setCallback((data) => {
-            logger.log(`[Splitter IN <- ${name}]: ` + JSON.stringify(data));
-            base.call(data);
+        ch.setReceiver({
+            call(data) {
+                logger.log(`[Splitter IN <- ${name}]: ` + JSON.stringify(data));
+                base.call(data);
+            },
         });
     }
 
@@ -82,7 +80,7 @@ export function createSplitter(logger = console, initialChannels = {}) {
 
         logger.log(`[Splitter] Removed branch: ${name}`);
         channels.delete(name);
-        ch.setCallback?.(null);
+        ch.setReceiver?.(null);
     }
 
     for (const [name, ch] of Object.entries(initialChannels)) {
@@ -96,6 +94,7 @@ export function createSplitter(logger = console, initialChannels = {}) {
         remove,
     };
 }
+
 function restrictTransportChannel(ch) {
     const throwListenError = (method) => {
         throw new Error(
@@ -108,9 +107,6 @@ function restrictTransportChannel(ch) {
         ...ch,
         on: () => throwListenError("on"),
         waitOnce: () => throwListenError("waitOnce"),
-        pipe: () => {
-            throw new Error("Cannot call pipe() on a transport channel. Use pipe(leftChan, transportChan) instead.");
-        },
         setSender: () => {
             throw new Error("Cannot call setSender() on a transport channel.");
         },
@@ -118,13 +114,8 @@ function restrictTransportChannel(ch) {
 }
 
 export function fromTransport(transport, logger) {
-    const ch = createChannel({logger});
-
-    ch.setSender({
-        send(data) {
-            return transport.send(data);
-        },
-    });
+    const ch = createChannel({ logger });
+    ch.setSender(transport);
 
     const unsubKey = transport.on("message", (data) => ch.call(data));
 
@@ -153,7 +144,7 @@ export function fromTransport(transport, logger) {
                     transport.unsubscribe?.("close", closeKey);
                 }
             };
-        }
+        },
     };
 }
 
@@ -179,11 +170,13 @@ export function createRoutedSplitter(logger = console) {
     function add(branchId, { lobbyChan, gameChan = null, close = null }) {
         branches.set(branchId, { lobbyChan, gameChan, close });
 
-        lobbyChan.setCallback((data) => {
-            if (data?.from) {
-                sessionToBranch.set(data.from, branchId);
-            }
-            return base.call(data);
+        lobbyChan.setReceiver({
+            call(data) {
+                if (data?.from) {
+                    sessionToBranch.set(data.from, branchId);
+                }
+                return base.call(data);
+            },
         });
     }
 
@@ -193,7 +186,7 @@ export function createRoutedSplitter(logger = console) {
             return;
         }
 
-        branch.lobbyChan.setCallback(null);
+        branch.lobbyChan.setReceiver(null);
         branch.close?.();
         branches.delete(branchId);
 
@@ -217,13 +210,12 @@ export function createRoutedSplitter(logger = console) {
     };
 }
 
-
 export function pipe(left, right) {
     left.setSender(right);
-    right.setCallback((data) => left.call(data));
+    right.setReceiver(left);
 
     return () => {
         left.setSender(null);
-        right.setCallback?.(null);
+        right.setReceiver?.(null);
     };
 }

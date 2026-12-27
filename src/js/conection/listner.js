@@ -1,53 +1,58 @@
-export function createListener(logger, defaultOrdered = false) {
+export function createListener(logger, defaultOrdered = false, transform = null) {
     let isRouter = false;
-    let handler = null;
+    let receiver = null;
     let lastOrdered = Promise.resolve();
     const subListeners = new Map();
 
-    function setCallback(cb) {
+    function setReceiver(newReceiver) {
         isRouter = false;
         subListeners.clear();
-        handler = cb;
+        receiver = newReceiver;
+    }
+
+    function setCallback(cb) {
+        setReceiver(cb ? { call: cb } : null);
     }
 
     function call(data, ordered = defaultOrdered) {
-        if (!handler) {
-            logger.log("[Listener DROP: no handler for data: " + JSON.stringify(data));
+        if (!receiver) {
+            logger.log("[Listener DROP: no receiver for data: " + JSON.stringify(data));
             return;
         }
 
         if (!ordered) {
-            return handler(data);
+            return receiver.call(data);
         }
 
-        const next = lastOrdered.then(() => handler(data));
+        const next = lastOrdered.then(() => receiver.call(data));
         lastOrdered = next.catch((err) => {
-            logger.error("[Listener] Error in ordered handler: " + (err?.stack || err));
+            logger.error("[Listener] Error in ordered receiver: " + (err?.stack || err));
         });
 
         return next;
     }
 
-    function on(type, cb, ordered = false, subLogger = logger) {
+    function on(type, cb, ordered = false, subLogger = logger, subTransform = null) {
         if (!isRouter) {
-            isRouter = true;
-            subListeners.clear();
-
-            handler = async (data) => {
-                if (!data || typeof data !== "object" || Array.isArray(data)) {
-                    subLogger.log("[Listener] DROP: non-object in router: " + JSON.stringify(data));
-                    return;
-                }
-
-                const tasks = [];
-                for (const [key, value] of Object.entries(data)) {
-                    if (subListeners.has(key)) {
-                        subLogger.log(`[Listener ] Dispatching key "${key}"`);
-                        tasks.push(subListeners.get(key).call(value));
+            setReceiver({
+                async call(data) {
+                    if (!data || typeof data !== "object" || Array.isArray(data)) {
+                        subLogger.log("[Listener] DROP: non-object in router: " + JSON.stringify(data));
+                        return;
                     }
-                }
-                await Promise.all(tasks);
-            };
+
+                    const tasks = [];
+                    for (const [key, value] of Object.entries(data)) {
+                        if (subListeners.has(key)) {
+                            subLogger.log(`[Listener ] Dispatching key "${key}"`);
+                            const payload = transform ? transform(value, data) : value;
+                            tasks.push(subListeners.get(key).call(payload));
+                        }
+                    }
+                    await Promise.all(tasks);
+                },
+            });
+            isRouter = true;
         }
 
         if (cb === null) {
@@ -57,7 +62,7 @@ export function createListener(logger, defaultOrdered = false) {
         }
 
         if (!subListeners.has(type)) {
-            const child = createListener(subLogger, ordered);
+            const child = createListener(subLogger, ordered, subTransform);
             subLogger.log(`[Listener] Created subListener for key "${type}"`);
             subListeners.set(type, child);
         }
@@ -65,7 +70,7 @@ export function createListener(logger, defaultOrdered = false) {
         const subListener = subListeners.get(type);
         if (cb) {
             subLogger.log(`Subscribed to key "${type}" -> subListener`);
-            subListener.setCallback(cb);
+            subListener.setReceiver({ call: cb });
         }
 
         return subListener;
@@ -82,6 +87,7 @@ export function createListener(logger, defaultOrdered = false) {
     }
 
     return {
+        setReceiver,
         setCallback,
         call,
         on,

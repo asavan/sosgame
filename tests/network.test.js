@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 
 // Импортируйте функции из вашего модуля, например:
 import { delay } from "netutils";
-import { createChannel, createSplitter } from "../src/js/conection/channel.js";
+import { createChannel, createSplitter, pipe } from "../src/js/conection/channel.js";
 import { bufferedChannel, withIdempotency } from "../src/js/conection/channel_adapters.js";
-import {asTransport, asSerializedTransport, withSerialization} from "../src/js/lib/llm/net28.js";
+import {asTransport, asSerializedTransport, withSerialization} from "../src/js/conection/transport_adapters.js";
 import {longSender, namedSender} from "../src/js/conection/channel_test_func.js";
 
 test("asSerializedTransport", async () => {
@@ -31,7 +31,7 @@ test("asSerializedTransport", async () => {
     });
 
     // Соединяем каналы и подписываемся на однократное получение ответа на клиенте
-    gameClient.pipe(asSerializedTransport(gameServer));
+    pipe(gameClient, asSerializedTransport(gameServer));
     const responsePromise = gameClient.channel("state").waitOnce("confirmed");
 
     // Отправляем запрос
@@ -100,7 +100,7 @@ test("simleNet2", ()=> {
     });
 
     // Подключаем сервер как обычный сетевой транспорт с сериализацией!
-    gameClient.pipe(withSerialization(asTransport(gameServer)));
+    pipe(gameClient, withSerialization(asTransport(gameServer)));
 
 });
 
@@ -166,7 +166,7 @@ test("splitter with idempotency delivers only the fastest message and drops dupl
 
     // Оборачиваем клиентский сплиттер в withIdempotency (для генерации токена)
     const reliableNetwork = withIdempotency(splitter);
-    gameClient.pipe(reliableNetwork);
+    pipe(gameClient, reliableNetwork);
 
     // Отправляем одно сообщение — оно уйдёт во все 3 ветки с одним idempotency-токеном
     gameClient.send({ move: { x: 42, y: 99 } });
@@ -230,7 +230,7 @@ test("splitter 2", async () => {
 
     // Оборачиваем клиентский сплиттер в withIdempotency (для генерации токена)
     const reliableNetwork = withIdempotency(splitter);
-    gameClient.pipe(reliableNetwork);
+    pipe(gameClient, reliableNetwork);
 
     // Отправляем одно сообщение — оно уйдёт во все 3 ветки с одним idempotency-токеном
     gameClient.send({ move: { x: 42, y: 99 } });

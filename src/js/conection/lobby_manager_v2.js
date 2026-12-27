@@ -14,6 +14,13 @@ function createOrderedGameChannel(targetChannel, logger) {
     return chan;
 }
 
+function createLobbyProtocol(logger) {
+    return createChannel({
+        logger,
+        transform: (val, parent) => (parent.from !== undefined ? { ...val, from: parent.from } : val),
+    });
+}
+
 function wrapChannelWithLobby(rawChannel, sessions, lobby, logger) {
     // Слой 1: sessionId <-> playerId
     const playerChan = withIdMapping(
@@ -68,8 +75,7 @@ export function startServerLobby({
     const { indexedChan: gameTargetChan } =
         wrapChannelWithLobby(network.peers.channel("game"), sessions, lobby, logger);
 
-    const serverLobbyProtocol =
-        withIdMapping(createChannel({ logger }));
+    const serverLobbyProtocol = createLobbyProtocol(logger);
     serverLobbyProtocol.on("join", (data) => {
         logger.log("join " + JSON.stringify(data));
         const peerSessionId = data.from;
@@ -126,7 +132,7 @@ export async function joinClientLobby({
         sessions.unbindSession(closedSessionId);
     });
 
-    const clientLobbyProtocol = withIdMapping(createChannel({ logger }));
+    const clientLobbyProtocol = createLobbyProtocol(logger);
     clientLobbyProtocol.on("lobbyoverflow", (data) => {
         logger.log(`Server ${data?.serverId ?? ""} lobby is full, waiting for another server...`);
     });

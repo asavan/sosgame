@@ -1,5 +1,8 @@
 import { createChannel } from "./channel.js";
 
+/**
+ * @deprecated Since version 0.4.3.
+ */
 export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = {}, logger = console) {
     let router = null;
     const subscribedTypes = new Set();
@@ -126,6 +129,79 @@ export function withIdMapping(baseChannel, { toLowIds = null, toHiId = null } = 
 
     return mappedChannel;
 }
+
+export function withIdMapping2(baseChannel, { toLowIds = null, toHiId = null } = {}, logger = console) {
+    function mapIncoming(data) {
+        if (data.from === undefined || !toHiId) {
+            return data;
+        }
+        const mapped = toHiId(data.from);
+        return mapped !== undefined ? { ...data, from: mapped } : data;
+    }
+
+    function mapIdsToLow(rawIds) {
+        const items = rawIds instanceof Set || Array.isArray(rawIds) ? [...rawIds] : [rawIds];
+        const result = new Set();
+        for (const hiId of items) {
+            const mapped = toLowIds(hiId);
+            if (mapped === undefined) {
+                result.add(hiId);
+            } else {
+                for (const lowId of mapped) {
+                    result.add(lowId);
+                }
+            }
+        }
+        return result;
+    }
+
+    function translateOutgoing(data) {
+        if (!toLowIds) {
+            return data;
+        }
+
+        if (data.to !== undefined) {
+            const lowIds = mapIdsToLow(data.to);
+            if (lowIds.size === 0) {
+                logger.log(`[IdMapping] DROP to=${data.to}: no target mapping`);
+                return null;
+            }
+            return { ...data, to: lowIds };
+        }
+
+        if (data.except !== undefined) {
+            const excludedLowIds = mapIdsToLow(data.except);
+            if (excludedLowIds.size === 0) {
+                const rest = { ...data };
+                delete rest.except;
+                return rest;
+            }
+            return { ...data, except: excludedLowIds };
+        }
+
+        return data;
+    }
+
+    return {
+        ...baseChannel,
+
+        call(data) {
+            return baseChannel.call(mapIncoming(data));
+        },
+
+        setCallback(cb) {
+            return baseChannel.setCallback(cb ? (data) => cb(mapIncoming(data)) : null);
+        },
+
+        send(data) {
+            const nextPacket = translateOutgoing(data);
+            if (nextPacket) {
+                baseChannel.send(nextPacket);
+            }
+        },
+    };
+}
+
 
 export function createSessionRegistry() {
     const playerToSessions = new Map();
