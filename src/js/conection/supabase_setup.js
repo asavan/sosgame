@@ -54,8 +54,9 @@ export async function resolveClientSupaMainChan(context, sessionId, signal) {
 
         signal?.addEventListener("abort", onAbort, { once: true });
 
-        lobbyChan.on("game", (remoteSessionId) => {
+        lobbyChan.on("game", (payload) => {
             cleanup();
+            let remoteSessionId = payload?.sessionId;
             if (!remoteSessionId) {
                 reject(new Error("Invalid Supabase lobby reply: missing server sessionId"));
                 return;
@@ -87,7 +88,7 @@ export function resolveServerSupaMainChan(context, sessionId) {
         }
 
         withRecipient(lobbyChan, clientSessionId).send({
-            game: sessionId,
+            game: {sessionId},
         });
     });
 
