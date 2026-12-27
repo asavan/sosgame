@@ -56,7 +56,7 @@ export async function resolveClientSupaMainChan(context, sessionId, signal) {
 
         lobbyChan.on("game", (payload) => {
             cleanup();
-            let remoteSessionId = payload?.sessionId;
+            const remoteSessionId = payload?.sessionId;
             if (!remoteSessionId) {
                 reject(new Error("Invalid Supabase lobby reply: missing server sessionId"));
                 return;
