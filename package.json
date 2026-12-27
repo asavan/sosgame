@@ -35,6 +35,6 @@
   "dependencies": {
     "ggwave": "^0.4.0",
     "ggwave-js": "^0.4.3",
-    "netutils": "github:asavan/netutils#v0.2.5"
+    "netutils": "github:asavan/netutils#v0.2.6"
   }
 }

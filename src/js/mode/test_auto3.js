@@ -87,6 +87,8 @@ export default function gameMode(
         myId,
         qrHandle,
         mainChan,
+        supaClient: null,
+        supaLobbyChan: null,
         createDataChannelV2: transports.createDataChannelV2,
         gameFunction,
         logger,

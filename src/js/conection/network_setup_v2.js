@@ -4,15 +4,32 @@ import { withAddressing, withRecipient } from "./channel_adapters.js";
 import { createPeerPool } from "./peer_pool.js";
 import { bindWebRtc } from "./webrtc.js";
 import { createOfflineSlotManager, startOfflineClient } from "./offline.js";
+import { resolveClientSupaMainChan, resolveServerSupaMainChan } from "./supabase_setup.js";
 
 export function createMainChannel({ window, settings, jsonSocketChan, logger }) {
     const socketUrl = netObj.getWebSocketUrl(settings, window.location);
     return socketUrl ? fromTransport(jsonSocketChan(socketUrl, logger), logger) : null;
 }
 
-export function initServerNetwork({ window, document, settings,
-    myId, qrHandle, mainChan, createDataChannelV2, logger }) {
+export function initServerNetwork(context) {
+    const {
+        window,
+        document,
+        settings,
+        myId,
+        qrHandle,
+        createDataChannelV2,
+        logger,
+    } = context;
+
     const sessionId = random.makeId(8, Math.random);
+    let mainChan = context.mainChan;
+
+    if (!mainChan && settings.useSupa) {
+        context.mainChan = resolveServerSupaMainChan(context, sessionId);
+        mainChan = context.mainChan;
+    }
+
     const peers = createPeerPool(logger);
     let hasActiveOfflineSlots = false;
 
@@ -140,22 +157,24 @@ async function connectOnlineClient({ mainChan, settings, createDataChannelV2,
     };
 }
 
-export async function initClientNetwork(
-    { window, document, settings, qrHandle, mainChan, createDataChannelV2, logger },
-    signal = null,
-) {
+export async function initClientNetwork(context, signal = null) {
     signal?.throwIfAborted();
+
+    const { settings, logger } = context;
+    const sessionId = random.makeId(8, Math.random);
+    let mainChan = context.mainChan;
+
+    if (!mainChan && settings.useSupa) {
+        mainChan = await resolveClientSupaMainChan(context, sessionId, signal);
+        context.mainChan = mainChan;
+    }
 
     let connection;
     if (settings.webrtc) {
         const offlineClient = startOfflineClient({
-            window,
-            document,
+            ...context,
             offer: settings.webrtc,
             slotToken: settings.slot,
-            qrHandle,
-            createDataChannelV2,
-            logger,
         });
 
         signal?.addEventListener("abort", () => offlineClient.cancel(), { once: true });
@@ -173,17 +192,14 @@ export async function initClientNetwork(
         });
 
         const wsFlow = connectOnlineClient({
-            mainChan,
-            settings,
-            createDataChannelV2,
-            logger,
+            ...context,
             signal,
             onWsConnected: () => offlineClient.cancel(),
         }).then((res) => ({ ...res, hasMainChan: true }));
 
         connection = mainChan ? await Promise.any([wsFlow, offlineFlow]) : await offlineFlow;
     } else {
-        const res = await connectOnlineClient({ mainChan, settings, createDataChannelV2, logger, signal });
+        const res = await connectOnlineClient({ ...context, signal });
         connection = { ...res, hasMainChan: true };
     }
 

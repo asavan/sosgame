@@ -10,6 +10,7 @@ export default {
     serverId: "",
     logicDebug: true,
     fastRestart: true,
+    inetSymbol: "🌐",
     colorOrder: ["blue", "red", "green", "yellow"],
     colors: ["blue", "red", "green", "yellow"],
     color: "blue",
