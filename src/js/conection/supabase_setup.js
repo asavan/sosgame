@@ -1,4 +1,4 @@
-import { fromTransport } from "./channel.js";
+import { createChannel, fromTransport, pipe } from "./channel.js";
 import { withAddressing, withRecipient } from "./channel_adapters.js";
 import { createSupaClientV2, createSupabaseTransport } from "netutils";
 
@@ -28,16 +28,14 @@ export function ensureSupaLobbyChan(context) {
     return context.supaLobbyChan;
 }
 
-/**
- * Клиент: использует сетевой sessionId для адресации в лобби,
- * отправляет { join: { sessionId } }, получает sessionId сервера
- * и открывает игровой канал getMainChanSupa(serverSessionId, settings).
- */
 export async function resolveClientSupaMainChan(context, sessionId, signal) {
     const { settings, logger } = context;
     const supaClient = ensureSupaClient(context);
-    const rawLobbyChan = ensureSupaLobbyChan(context);
-    const lobbyChan = withAddressing(rawLobbyChan, sessionId, logger);
+    const transportLobbyChan = ensureSupaLobbyChan(context);
+
+    const lobbyChan = withAddressing(createChannel({ logger }),
+        sessionId, logger);
+    pipe(lobbyChan, transportLobbyChan);
 
     const serverSessionId = await new Promise((resolve, reject) => {
         if (signal?.aborted) {
@@ -74,13 +72,13 @@ export async function resolveClientSupaMainChan(context, sessionId, signal) {
     return createSupaChannelByName(channelName, supaClient, logger);
 }
 
-/**
- * Сервер: открывает канал по своему sessionId и отвечает им конкретному клиенту на "join".
- */
 export function resolveServerSupaMainChan(context, sessionId) {
     const { settings, logger } = context;
     const supaClient = ensureSupaClient(context);
-    const lobbyChan = ensureSupaLobbyChan(context);
+    const transportLobbyChan = ensureSupaLobbyChan(context);
+
+    const lobbyChan = createChannel({ logger });
+    pipe(lobbyChan, transportLobbyChan);
 
     lobbyChan.on("join", (payload) => {
         const clientSessionId = payload?.sessionId;
