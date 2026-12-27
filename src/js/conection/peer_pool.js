@@ -54,7 +54,11 @@ export function createPeerPool(logger = console) {
         if (directPeers.has(peerSessionId)) {
             remove(peerSessionId);
         }
-        channel.setCallback((data) => dispatchDirect(peerSessionId, data));
+        channel.setReceiver({
+            call(data) {
+                return dispatchDirect(peerSessionId, data);
+            },
+        });
         directPeers.set(peerSessionId, { channel, close });
         logger.log(`[PeerPool] Added direct peer: ${peerSessionId}`);
     }
@@ -66,16 +70,18 @@ export function createPeerPool(logger = console) {
         const branches = sharedChannels.get(channelName);
         if (branches.has(branchId)) {
             const old = branches.get(branchId);
-            old.channel.setCallback?.(null);
+            old.channel.setReceiver?.(null);
             old.close?.();
         }
 
         const targetSubChannel = ensureSubChannel(channelName);
-        channel.setCallback((data) => {
-            if (data.from) {
-                sharedPeers.set(data.from, branchId);
-            }
-            return targetSubChannel.call(data);
+        channel.setReceiver({
+            call(data) {
+                if (data.from) {
+                    sharedPeers.set(data.from, branchId);
+                }
+                return targetSubChannel.call(data);
+            },
         });
 
         branches.set(branchId, { channel, close });
@@ -85,7 +91,7 @@ export function createPeerPool(logger = console) {
     function remove(peerSessionId) {
         const direct = directPeers.get(peerSessionId);
         if (direct) {
-            direct.channel.setCallback?.(null);
+            direct.channel.setReceiver?.(null);
             direct.close?.();
             directPeers.delete(peerSessionId);
             logger.log(`[PeerPool] Removed direct peer: ${peerSessionId}`);
@@ -102,7 +108,7 @@ export function createPeerPool(logger = console) {
         for (const branches of sharedChannels.values()) {
             const entry = branches.get(branchId);
             if (entry) {
-                entry.channel.setCallback?.(null);
+                entry.channel.setReceiver?.(null);
                 entry.close?.();
                 branches.delete(branchId);
             }

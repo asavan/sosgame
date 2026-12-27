@@ -14,11 +14,13 @@ function toEventTransport(baseTransport, onCloseCallback = null) {
     let seq = 0;
     let isClosed = false;
 
-    baseTransport.setCallback((data) => {
-        if (isClosed) {
-            return;
-        }
-        listeners.get("message")?.forEach((fn) => fn(data));
+    baseTransport.setReceiver({
+        call(data) {
+            if (isClosed) {
+                return;
+            }
+            listeners.get("message")?.forEach((fn) => fn(data));
+        },
     });
 
     return {
@@ -54,30 +56,32 @@ function createFakeWsHub() {
     const clients = new Set();
 
     function connect({ connectDelayMs = 0, shouldFail = false } = {}) {
-        const chan = createChannel({logger: console});
+        const chan = createChannel({ logger: console });
         const hubSide = asSerializedTransport(chan);
 
         const eventTransport = toEventTransport(
             {
                 send: (data) => withSerialization(chan).send(data),
-                setCallback: (cb) => chan.setCallback(cb),
+                setReceiver: (receiver) => chan.setReceiver(receiver),
             },
             () => {
                 clients.delete(clientEntry);
-                hubSide.setCallback(null);
+                hubSide.setReceiver(null);
             },
         );
 
         const clientEntry = { hubSide, eventTransport };
 
         // Ловим исходящие от клиента данные и рассылаем всем остальным в шине
-        hubSide.setCallback(async (data) => {
-            await unreffedDelay(0);
-            for (const peer of clients) {
-                if (peer !== clientEntry) {
-                    peer.hubSide.send(data);
+        hubSide.setReceiver({
+            async call(data) {
+                await unreffedDelay(0);
+                for (const peer of clients) {
+                    if (peer !== clientEntry) {
+                        peer.hubSide.send(data);
+                    }
                 }
-            }
+            },
         });
 
         const readyPromise = (async () => {
@@ -139,15 +143,15 @@ function createFakeRtcEndpoint(
 }
 
 export function createFakeRtcPair(opts = {}) {
-    const bridgeChan = createChannel({logger: console});
+    const bridgeChan = createChannel({ logger: console });
 
-    // Конец А работает со стандартной стороной канала (send / setCallback)
+    // Конец А работает со стандартной стороной канала (send / setReceiver)
     const endA = {
         send: (data) => withSerialization(bridgeChan).send(data),
-        setCallback: (cb) => bridgeChan.setCallback(cb),
+        setReceiver: (receiver) => bridgeChan.setReceiver(receiver),
     };
 
-    // Конец Б работает с развёрнутой стороной (asSerializedTransport: send -> call, setCallback -> setSender)
+    // Конец Б работает с развёрнутой стороной (asSerializedTransport: send -> call, setReceiver -> setSender)
     const endB = asSerializedTransport(bridgeChan);
 
     let isConnected = false;
@@ -159,7 +163,7 @@ export function createFakeRtcPair(opts = {}) {
             await unreffedDelay(0);
             return transport.send(data);
         },
-        setCallback: (cb) => transport.setCallback(cb),
+        setReceiver: (receiver) => transport.setReceiver(receiver),
     });
 
     const serverTransport = toEventTransport(guardConnected(endA), () => {

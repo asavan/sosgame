@@ -21,13 +21,7 @@ export function asTransport(channel) {
         send(data) {
             channel.call(data);
         },
-        setReceiver,
-        /**
-         * @deprecated Since version 0.4.3.
-         */
-        setCallback(cb) {
-            setReceiver(cb ? { call: cb } : null);
-        },
+        setReceiver
     };
 }
 
