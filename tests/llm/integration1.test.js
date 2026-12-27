@@ -6,10 +6,15 @@ import { delay } from "netutils";
 import gameFunction from "../../src/js/game.js";
 import baseSettings from "../../src/js/settings.js";
 import gameMode from "../../src/js/mode/test_auto3.js";
-import * as fakeTransports from "../../src/js/conection/fake_transports.js";
+import {
+    configureFakeTransports,
+    resetFakeTransports,
+    jsonSocketChan,
+    createDataChannelV2,
+} from "../../src/js/conection/fake_transports.js";
 
 test("simple integration", async () => {
-    fakeTransports.resetFakeTransports();
+    resetFakeTransports();
 
     // 1. Запускаем серверную вкладку (auto + короткий wsTimeout)
     const serverDom = await JSDOM.fromFile("src/index.html", {
@@ -18,7 +23,8 @@ test("simple integration", async () => {
     const serverDoc = serverDom.window.document;
     const serverSettings = { ...baseSettings, mode: "auto", wsTimeout: 100 };
 
-    await gameMode(serverDom.window, serverDoc, serverSettings, gameFunction, fakeTransports);
+    await gameMode(serverDom.window, serverDoc, serverSettings, gameFunction,
+        { jsonSocketChan, createDataChannelV2 });
 
     // Проверяем, что у сервера появилась кнопка настроек
     const serverSettingsBtn = serverDoc.querySelector("button.contrl-btn[title=\"Maximize Panel\"]");
@@ -32,7 +38,8 @@ test("simple integration", async () => {
     const clientDoc = clientDom.window.document;
     const clientSettings = { ...baseSettings, mode: "auto" };
 
-    await gameMode(clientDom.window, clientDoc, clientSettings, gameFunction, fakeTransports);
+    await gameMode(clientDom.window, clientDoc, clientSettings, gameFunction,
+        { jsonSocketChan, createDataChannelV2 });
     await delay(10);
 
     // Ассерты по полю и кнопкам
@@ -49,7 +56,7 @@ test("simple integration", async () => {
 });
 
 test("fallback to WS when RTC hangs for 10s before ready", async () => {
-    fakeTransports.resetFakeTransports();
+    resetFakeTransports();
 
     // 1. Запускаем сервер
     const serverDom = await JSDOM.fromFile("src/index.html", {
@@ -58,10 +65,11 @@ test("fallback to WS when RTC hangs for 10s before ready", async () => {
     const serverDoc = serverDom.window.document;
     const serverSettings = { ...baseSettings, mode: "auto", wsTimeout: 100 };
 
-    await gameMode(serverDom.window, serverDoc, serverSettings, gameFunction, fakeTransports);
+    await gameMode(serverDom.window, serverDoc, serverSettings, gameFunction,
+        { jsonSocketChan, createDataChannelV2 });
 
     // 2. Заставляем WebRTC зависать на 10 секунд перед переходом в ready()
-    fakeTransports.configureFakeTransports({
+    configureFakeTransports({
         rtcOptions: { readyDelayMs: 10000 },
     });
 
@@ -73,7 +81,8 @@ test("fallback to WS when RTC hangs for 10s before ready", async () => {
     const clientSettings = { ...baseSettings, mode: "auto" };
 
     const startTime = Date.now();
-    await gameMode(clientDom.window, clientDoc, clientSettings, gameFunction, fakeTransports);
+    await gameMode(clientDom.window, clientDoc, clientSettings, gameFunction,
+        { jsonSocketChan, createDataChannelV2 });
     const elapsedMs = Date.now() - startTime;
 
     await delay(10);
@@ -92,7 +101,7 @@ test("fallback to WS when RTC hangs for 10s before ready", async () => {
 });
 
 test("server move updates client cell classes", async () => {
-    fakeTransports.resetFakeTransports();
+    resetFakeTransports();
 
     // 1. Запускаем серверную вкладку сразу в режиме server
     const serverDom = await JSDOM.fromFile("src/index.html", {
@@ -101,7 +110,8 @@ test("server move updates client cell classes", async () => {
     const serverDoc = serverDom.window.document;
     const serverSettings = { ...baseSettings, mode: "server" };
 
-    await gameMode(serverDom.window, serverDoc, serverSettings, gameFunction, fakeTransports);
+    await gameMode(serverDom.window, serverDoc, serverSettings, gameFunction,
+        { jsonSocketChan, createDataChannelV2 });
 
     // 2. Запускаем клиентскую вкладку в режиме auto
     const clientDom = await JSDOM.fromFile("src/index.html", {
@@ -110,7 +120,8 @@ test("server move updates client cell classes", async () => {
     const clientDoc = clientDom.window.document;
     const clientSettings = { ...baseSettings, mode: "auto" };
 
-    await gameMode(clientDom.window, clientDoc, clientSettings, gameFunction, fakeTransports);
+    await gameMode(clientDom.window, clientDoc, clientSettings, gameFunction,
+        { jsonSocketChan, createDataChannelV2 });
     await delay(10);
 
     // 3. Сервер делает ход: клик по первой клетке .box, затем по первой кнопке .buttons
