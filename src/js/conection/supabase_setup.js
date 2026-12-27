@@ -55,6 +55,7 @@ export async function resolveClientSupaMainChan(context, sessionId, signal) {
         signal?.addEventListener("abort", onAbort, { once: true });
 
         lobbyChan.on("game", (payload) => {
+            logger.log("ongamemessage" + JSON.stringify(payload));
             cleanup();
             const remoteSessionId = payload?.sessionId;
             if (!remoteSessionId) {
@@ -64,7 +65,12 @@ export async function resolveClientSupaMainChan(context, sessionId, signal) {
             resolve(remoteSessionId);
         });
 
-        lobbyChan.send({ join: { sessionId } });
+        transportLobbyChan.ready().then(() => {
+            if (signal?.aborted) {
+                return reject(signal.reason);
+            }
+            lobbyChan.send({ join: { sessionId } });
+        });
     });
 
     const channelName = getMainChanSupa(serverSessionId, settings);
