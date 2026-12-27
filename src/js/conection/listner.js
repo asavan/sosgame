@@ -1,4 +1,4 @@
-export function createListener(logger = console, defaultOrdered = false) {
+export function createListener(logger, defaultOrdered = false) {
     let isRouter = false;
     let handler = null;
     let lastOrdered = Promise.resolve();
@@ -28,21 +28,21 @@ export function createListener(logger = console, defaultOrdered = false) {
         return next;
     }
 
-    function on(type, cb, ordered = false) {
+    function on(type, cb, ordered = false, subLogger = logger) {
         if (!isRouter) {
             isRouter = true;
             subListeners.clear();
 
             handler = async (data) => {
                 if (!data || typeof data !== "object" || Array.isArray(data)) {
-                    logger.log("[Listener] DROP: non-object in router: " + JSON.stringify(data));
+                    subLogger.log("[Listener] DROP: non-object in router: " + JSON.stringify(data));
                     return;
                 }
 
                 const tasks = [];
                 for (const [key, value] of Object.entries(data)) {
                     if (subListeners.has(key)) {
-                        logger.log(`[Listener ] Dispatching key "${key}"`);
+                        subLogger.log(`[Listener ] Dispatching key "${key}"`);
                         tasks.push(subListeners.get(key).call(value));
                     }
                 }
@@ -51,20 +51,20 @@ export function createListener(logger = console, defaultOrdered = false) {
         }
 
         if (cb === null) {
-            logger.log(`[Listener] Unsubscribed from key: "${type}"`);
+            subLogger.log(`[Listener] Unsubscribed from key: "${type}"`);
             subListeners.delete(type);
             return;
         }
 
         if (!subListeners.has(type)) {
-            const child = createListener(logger, ordered);
-            logger.log(`[Listener] Created subListener for key "${type}"`);
+            const child = createListener(subLogger, ordered);
+            subLogger.log(`[Listener] Created subListener for key "${type}"`);
             subListeners.set(type, child);
         }
 
         const subListener = subListeners.get(type);
         if (cb) {
-            logger.log(`Subscribed to key "${type}" -> subListener`);
+            subLogger.log(`Subscribed to key "${type}" -> subListener`);
             subListener.setCallback(cb);
         }
 

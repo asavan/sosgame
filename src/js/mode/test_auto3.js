@@ -26,6 +26,11 @@ function startAsServer(context) {
         onLobbyFilled: () => {
             inviteBtn.remove();
             network.offlineSlot.cancelAll();
+            if (!settings.keepWsConnected) {
+                if (context.mainChan) {
+                    network.peers.removeShared("ws");
+                }
+            }
             qrHandle.reset();
             bindGameChannelToActionFunc(game, gameChan, actionsFunc);
             showGameView(document);
