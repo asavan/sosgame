@@ -3,7 +3,7 @@ import {withAddressing, withRecipient}
     from "./channel_adapters.js";
 
 export function createMultiChannel(serverId, logger, options = {}) {
-    const base = createChannel(options);
+    const base = createChannel({...options, logger});
     const peers = new Map();
 
     function add(peerId) {
@@ -11,7 +11,7 @@ export function createMultiChannel(serverId, logger, options = {}) {
             return peers.get(peerId);
         }
 
-        const rawPeerChan = createChannel(options);
+        const rawPeerChan = createChannel({...options, logger});
         rawPeerChan.setSender({
             send: (data) => base.send(data),
         });

@@ -54,7 +54,7 @@ function createFakeWsHub() {
     const clients = new Set();
 
     function connect({ connectDelayMs = 0, shouldFail = false } = {}) {
-        const chan = createChannel();
+        const chan = createChannel({logger: console});
         const hubSide = asSerializedTransport(chan);
 
         const eventTransport = toEventTransport(
@@ -139,7 +139,7 @@ function createFakeRtcEndpoint(
 }
 
 export function createFakeRtcPair(opts = {}) {
-    const bridgeChan = createChannel();
+    const bridgeChan = createChannel({logger: console});
 
     // Конец А работает со стандартной стороной канала (send / setCallback)
     const endA = {

@@ -9,8 +9,8 @@ import {asTransport, asSerializedTransport, withSerialization} from "../src/js/l
 import {longSender, namedSender} from "../src/js/conection/channel_test_func.js";
 
 test("asSerializedTransport", async () => {
-    const gameClient = createChannel({ ordered: true });
-    const gameServer = createChannel({ ordered: true });
+    const gameClient = createChannel({ ordered: true, logger: console });
+    const gameServer = createChannel({ ordered: true, logger: console });
 
     const originalPayload = {
         x: 10,
@@ -60,8 +60,8 @@ test("simpleNet", ()=> {
     }
 
     // 1. Создаём клиентский и серверный каналы (со всеми их подписками и подканалами)
-    const gameClient = createChannel({ ordered: true });
-    const gameServer = createChannel({ ordered: true });
+    const gameClient = createChannel({ ordered: true, logger: console });
+    const gameServer = createChannel({ ordered: true, logger: console });
 
     // 2. Вешаем игровые обработчики на обе стороны
     gameServer.channel("move").on("player", (coords) => {
@@ -86,8 +86,8 @@ test("simpleNet", ()=> {
 });
 
 test("simleNet2", ()=> {
-    const gameClient = createChannel({ ordered: true });
-    const gameServer = createChannel({ ordered: true });
+    const gameClient = createChannel({ ordered: true, logger: console });
+    const gameServer = createChannel({ ordered: true, logger: console });
 
     // Подписки на сервере и клиенте (ничего не затирается!)
     gameServer.channel("move").on("player", (coords) => {
@@ -107,7 +107,7 @@ test("simleNet2", ()=> {
 
 test("netSpeed", () => {
     // 1. Создаём игровой канал с последовательной обработкой и буфером до подключения сети
-    const gameChan = bufferedChannel(createChannel({ ordered: true }));
+    const gameChan = bufferedChannel(createChannel({ ordered: true, logger: console }));
 
     // 2. Подписываемся на игровые события
     gameChan.channel("move").on("player", (coords) => {
@@ -134,8 +134,8 @@ test("netSpeed", () => {
 });
 
 test("splitter with idempotency delivers only the fastest message and drops duplicates", async () => {
-    const gameClient = createChannel({ ordered: true });
-    const gameServer = createChannel({ ordered: true });
+    const gameClient = createChannel({ ordered: true, logger: console });
+    const gameServer = createChannel({ ordered: true, logger: console });
 
     // Подписываемся на игровое событие и на служебное поле name на прикладном канале сервера
     const receivedMessages = [];
@@ -204,8 +204,8 @@ test("splitter with idempotency delivers only the fastest message and drops dupl
 
 
 test("splitter 2", async () => {
-    const gameClient = createChannel({ ordered: true });
-    const gameServer = createChannel({ ordered: true });
+    const gameClient = createChannel({ ordered: true, logger: console });
+    const gameServer = createChannel({ ordered: true, logger: console });
 
     // Подписываемся на весь объект сообщения целиком
     const receivedMessages = [];

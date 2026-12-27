@@ -1,6 +1,6 @@
 import {createListener} from "./listner.js";
 
-export function createChannel({ ordered = false, _listener = null, _sender = null, logger = console } = {}) {
+export function createChannel({ ordered = false, _listener = null, _sender = null, logger } = {}) {
     const listener = _listener || createListener(logger, ordered);
     const subChannels = new Map();
     let sender = _sender;
@@ -117,8 +117,8 @@ function restrictTransportChannel(ch) {
     };
 }
 
-export function fromTransport(transport) {
-    const ch = createChannel();
+export function fromTransport(transport, logger) {
+    const ch = createChannel({logger});
 
     ch.setSender({
         send(data) {
